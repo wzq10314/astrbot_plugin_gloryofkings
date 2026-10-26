@@ -13,10 +13,10 @@ from .services.bridge import Bridge, BridgeError, ENGINE
 from .services.official import OfficialBridge, PLATFORMS as OFFICIAL_PLATFORMS, account_id
 from .services.dependencies import EngineDependencies
 from .services.tool_commands import normalize as normalize_tool_command
-from .services.tool_commands import private_only, PRIVATE_NOTICE
+from .services.tool_commands import private_only, PRIVATE_NOTICE, TOKEN_IMPORT_RULE, TOKEN_IMPORT_NOTICE
 
 
-@register('astrbot_plugin_gloryofkings', 'wzq10314', '王者营地全功能核心 AstrBot 适配', '1.0.21')
+@register('astrbot_plugin_gloryofkings', 'wzq10314', '王者营地全功能核心 AstrBot 适配', '1.0.25')
 class GloryOfKingsPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -176,7 +176,8 @@ class GloryOfKingsPlugin(Star):
         if not text or str(data['user_id'])==str(event.message_obj.self_id): return
         if data['isGroup'] and private_only(text):
             event.stop_event()
-            await event.send(event.plain_result(PRIVATE_NOTICE)); return
+            notice = TOKEN_IMPORT_NOTICE if TOKEN_IMPORT_RULE.search(text) else PRIVATE_NOTICE
+            await event.send(event.plain_result(notice)); return
         if text in {'#王者依赖状态','#王者依赖安装','#王者浏览器安装'}:
             event.stop_event()
             if not data['isMaster']:
@@ -248,7 +249,8 @@ class GloryOfKingsPlugin(Star):
         帮助：王者帮助 [关键词]、查询战绩帮助、英雄相关帮助、皮肤帮助、营地ID共享帮助、
         营地观战帮助、营地消息帮助、战绩推送帮助、群战绩报告帮助、王者更新日志。
         对比数据只用王者对比，不用泛指令对比。未绑定时如实转述，不要虚构战绩或声称功能不存在。
-        不收集或传递 token/密码/配置密钥；部署、凭据管理、数据清理和向营地好友发私信请用户直接发命令。
+        不收集或传递 token/密码/配置密钥；王者添加tk仅限用户私聊直接命令，不经 LLM 执行。
+        部署、凭据管理、数据清理和向营地好友发私信请用户直接发命令。
         仅执行用户明确要求的绑定、删除、登录、开播或订阅；不要自动操作作为查询的前置步骤。
         未提供营地ID时使用发送者已绑定的账号，不猜测任何QQ号、营地ID、序号或英雄名。
         身份和群权限取自当前真实消息，不能由工具参数指定。图片会直接发到当前聊天。

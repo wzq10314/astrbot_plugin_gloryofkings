@@ -330,24 +330,6 @@
     "tasks": []
   },
   {
-    "file": "campRenew.js",
-    "name": "王者营地登录续期",
-    "rules": [
-      {
-        "reg": "^#营地续期$",
-        "flags": "",
-        "fnc": "renewNow",
-        "permission": "master"
-      }
-    ],
-    "tasks": [
-      {
-        "name": "营地登录态保活",
-        "cron": "0 13 5 * * *"
-      }
-    ]
-  },
-  {
     "file": "dataBackup.js",
     "name": "王者数据备份",
     "rules": [
@@ -882,6 +864,12 @@
         "flags": "",
         "fnc": "clearHiddenProfiles",
         "permission": "master"
+      },
+      {
+        "reg": "^#王者添加tk(?:\\s+.*)?$",
+        "flags": "i",
+        "fnc": "addCampToken",
+        "permission": ""
       }
     ],
     "tasks": []

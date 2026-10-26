@@ -1151,6 +1151,210 @@ export function resolvePrevRankName (jobTo, jobNumFrom, jobNumTo) {
   return m[1] + SMALL_RANK_ROMAN[prevIdx]
 }
 
+/** 当前赛季王者段的 roleJob 编号：最强/非凡/无双/绝世/至圣/荣耀王者统一是 16 */
+const KING_ROLE_JOB = 16
+/** 刚升到王者、名字还滞后的那几颗星，称号固定是「最强王者」 */
+const KING_LOW_STAR_TITLE = '最强王者'
+const KING_LOW_STAR_MAX = 8
+
+/**
+ * 单场战绩的段位名，修掉营地「名字比编号慢一拍」的滞后。
+ *
+ * 实测（2026-10-22，主人号 campId 1580886057）：22:03 那局赢了、从星耀I 4星升到王者1星，
+ * 接口返回的却是 `{ roleJobName: '至尊星耀I', roleJob: 16, stars: 1 }` ——
+ * 编号和星数已经是新段位，名字还停在上一段；同一局下一轮轮询才变成「最强王者」。
+ * 而归档只增不改（battleArchive.mergeIntoCache 遇到同 gameSeq 直接跳过），
+ * 所以推送和收工文案读到的永远是那个滞后名。
+ *
+ * 判据是「赢了 + 名字没变 + 星数反而少了」：段内星数不会因为赢而减少，
+ * 只可能是升段（段内星重置）。这时 roleJob 已经换成新段位编号，16 是王者段；
+ * 刚升上去星数很小，称号按赛季固定是「最强王者」。
+ *
+ * ⚠️ 不能无条件把 roleJob=16 都当王者：归档里还有「永恒钻石IV + 编号 16 + 11~14 星」
+ * 的样本（切角色混桶/名字长期不对），所以只认上面那组升段信号；
+ * 星数超过 KING_LOW_STAR_MAX（升段后跨了小称号）就不猜，保持原样。
+ *
+ * @param {object} item 场次
+ * @param {object} [prev] 时间上更早的一场
+ * @returns {string} 校正后的段位名，取不到或无需校正时返回原值
+ */
+export function resolveBattleRankName (item, prev) {
+  const job = String(item?.roleJobName || '').trim()
+  if (!job || rankBand(job) === 7) return job
+  if (toInt(item?.gameresult) !== 1 || !prev) return job
+  if (String(prev?.roleJobName || '').trim() !== job) return job
+  if (toInt(item?.roleJob) !== KING_ROLE_JOB) return job
+  if (toInt(item?.stars) >= toInt(prev?.stars)) return job
+  if (toInt(item?.stars) > KING_LOW_STAR_MAX) return job
+  return KING_LOW_STAR_TITLE
+}
+
+/** 大段全名，下标 + 1 = rankBand（1 青铜 … 7 王者） */
+const RANK_BAND_NAMES = ['倔强青铜', '秩序白银', '荣耀黄金', '尊贵铂金', '永恒钻石', '至尊星耀', '最强王者']
+/** 编号差多少算跨了大段。与 rankTrend.js 的 JUMP_TOLERANCE 同口径 */
+const CROSS_BAND_JOB_GAP = 3
+
+/**
+ * 由营地带回来的那一个段位名 + 起止编号，还原跨大段的起止段位名。
+ *
+ * 营地对一批战绩只给一个名字（见 resolvePrevRankName），跨大段时另一边必然丢失。
+ * 但跨大段有固定形态：**起点一定是上一大段的 I，终点一定是下一大段的 V**
+ * （升王者除外，王者没有小段）。所以看名字停在哪一边就能把另一边补出来：
+ *
+ * - 名字是「X I」→ 名字是**起点**（该大段最高小段），终点 = 下一大段 V / 王者
+ * - 名字是「Y V」且编号跨了大段 → 名字是**终点**，起点 = 上一大段 I
+ * - 名字是王者 → 名字是**终点**（王者之上没有大段），起点 = 至尊星耀I
+ * - 名字是 II/III/IV → 不是跨大段的端点（起点必 I、终点必 V），多半是切角色/旧体系，不猜
+ *
+ * 实测样本（归档 61 对「赢 + 同名 + 星降」）：至尊星耀V | 15→22 共 9 对（钻石I→星耀V，
+ * 名字是终点）、至尊星耀I | 26→16 共 3 对（星耀I→王者，名字是起点）、最强王者 | 26→16
+ * 共 3 对（星耀I→王者，名字是终点）。编号在账号之间并不唯一（同一编号在不同号上是
+ * 不同小段），所以**不能查表**，只能靠这个形态特征反推。
+ *
+ * @param {string} job 营地给的段位名
+ * @param {number} jobNumFrom 起点 roleJob 编号
+ * @param {number} jobNumTo 终点 roleJob 编号
+ * @param {number} starTo 终点星数
+ * @returns {{from:string,to:string}|null} 推不出时返回 null，调用方保持原有保守文案
+ */
+export function describeCrossBandNames (job, jobNumFrom, jobNumTo, starTo) {
+  const name = String(job || '').trim()
+  const band = rankBand(name)
+  if (!band) return null
+  const diff = toInt(jobNumTo) - toInt(jobNumFrom)
+  const stars = toInt(starTo)
+
+  // 王者之上没有大段，名字只能是终点；16→16 是王者内换称号/星数，
+  // 25→26 这类小差是旧体系王者段内循环，都不是跨大段
+  if (band === 7) {
+    if (Math.abs(diff) < CROSS_BAND_JOB_GAP) return null
+    const to = stars > 0 && stars <= KING_LOW_STAR_MAX ? KING_LOW_STAR_TITLE : name
+    return { from: `${RANK_BAND_NAMES[5]}I`, to }
+  }
+
+  const m = name.match(/^(.*?)(I{1,3}|IV|V)$/)
+  if (!m) return null
+  const idx = SMALL_RANK_ROMAN.indexOf(m[2])
+
+  // 名字是该大段最高的 I。大跳才是「名字=起点名、跨大段升走」；
+  // 只差一小段时名字是终点名（星耀II→星耀I），交给原逻辑反推起点
+  if (idx === 0) {
+    if (Math.abs(diff) < CROSS_BAND_JOB_GAP) return null
+    const next = band + 1
+    if (next === 7) {
+      // 王者称号随星数变（9 星起换非凡王者），星数不小就不硬猜
+      if (stars <= 0 || stars > KING_LOW_STAR_MAX) return null
+      return { from: name, to: KING_LOW_STAR_TITLE }
+    }
+    return { from: name, to: `${RANK_BAND_NAMES[next - 1]}V` }
+  }
+
+  // 名字是该大段最低的 V，且编号跨了大段：名字是终点，起点是上一大段的 I
+  if (idx === 4 && Math.abs(diff) >= CROSS_BAND_JOB_GAP && band > 1) {
+    return { from: `${RANK_BAND_NAMES[band - 2]}I`, to: name }
+  }
+
+  return null
+}
+
+/**
+ * 单场战绩里的跨大段升段文案。
+ * 判据「赢了 + 名字没变 + 星数反而变少」同 resolveBattleRankName：
+ * 段内星数不会因为赢而减少，只可能是升段（段内星重置）。
+ *
+ * @param {object} item 场次
+ * @param {object} [prev] 时间上更早的一场
+ * @returns {{text:string,tone:'up'}|null} 不是跨大段升段时返回 null
+ */
+export function describeCrossBandChange (item, prev) {
+  if (toInt(item?.gameresult) !== 1 || !prev) return null
+  const job = String(item?.roleJobName || '').trim()
+  if (!job || String(prev?.roleJobName || '').trim() !== job) return null
+  const stars = toInt(item?.stars)
+  if (stars >= toInt(prev?.stars)) return null
+
+  const cross = describeCrossBandNames(job, prev?.roleJob, item?.roleJob, stars)
+  if (!cross || cross.from === cross.to) return null
+  return { text: `段位 ${cross.from} → ${cross.to}（${stars}星）`, tone: 'up' }
+}
+
+/**
+ * 掉大段时还原起止段位名，形态与升段镜像：
+ * **起点一定是该大段的 V，终点一定是上一大段的 I**（掉出王者除外）。
+ * 名字停在哪一端，就补另一端：
+ *
+ * - 名字是「X V」→ 名字是**起点**，终点 = 上一大段 I
+ * - 名字是「Y I」→ 名字是**终点**，起点 = 下一大段 V
+ * - 名字是王者 → 名字是**起点**（掉出王者），终点 = 至尊星耀V
+ * - 名字是 II/III/IV → 不是掉大段的端点（多半是同段掉小段或切角色），不猜
+ * - 名字是星耀I → 起点是王者，称号随星数变化且区间跨赛季重叠，不猜
+ *
+ * 实测样本（归档 26 对「输 + 同名 + 星数变大」）：至尊星耀V | 22→15 共 5 对
+ * （星耀V→钻石I，名字是起点）、永恒钻石I | 22→15 共 1 对（名字是终点）、
+ * 至尊星耀I | 16→26 共 1 对（掉出王者，名字是终点，起点称号不可考 → 不猜）。
+ *
+ * @param {string} job 营地给的段位名
+ * @param {number} jobNumFrom 起点 roleJob 编号
+ * @param {number} jobNumTo 终点 roleJob 编号
+ * @param {number} starTo 终点星数
+ * @returns {{from:string,to:string}|null} 推不出时返回 null
+ */
+export function describeCrossBandDropNames (job, jobNumFrom, jobNumTo, starTo) {
+  const name = String(job || '').trim()
+  const band = rankBand(name)
+  if (!band) return null
+  const diff = toInt(jobNumTo) - toInt(jobNumFrom)
+  if (Math.abs(diff) < CROSS_BAND_JOB_GAP) return null
+
+  // 名字是王者：掉出王者，名字是起点，终点固定星耀V
+  if (band === 7) return { from: name, to: `${RANK_BAND_NAMES[5]}V` }
+
+  const m = name.match(/^(.*?)(I{1,3}|IV|V)$/)
+  if (!m) return null
+  const idx = SMALL_RANK_ROMAN.indexOf(m[2])
+
+  // 名字是该大段最低的 V。两种来源：
+  // - 名字是起点（X V 再掉一局 → 下一大段 I），归档里保留的旧名多半是这种
+  // - 名字是终点（从王者掉出 → 星耀V，营地名字被刷成查询时的当前段位）
+  // 王者编号恒为 16（KING_ROLE_JOB），起点编号是 16 就只可能是掉出王者
+  if (idx === 4 && band > 1) {
+    if (band === 6 && toInt(jobNumFrom) === KING_ROLE_JOB) {
+      return { from: KING_LOW_STAR_TITLE, to: name }
+    }
+    return { from: name, to: `${RANK_BAND_NAMES[band - 2]}I` }
+  }
+
+  // 名字是该大段最高的 I：名字是终点，起点是下一大段的 V。
+  // 星耀I 的起点是王者，具体称号随星数变化且区间跨赛季重叠、不可考，
+  // 只用大段名「王者」保住方向，不编一个假称号
+  if (idx === 0) {
+    return { from: band === 6 ? '王者' : `${RANK_BAND_NAMES[band]}V`, to: name }
+  }
+
+  return null
+}
+
+/**
+ * 单场战绩里的跨大段掉段文案。
+ * 判据「输了 + 名字没变 + 星数反而变多」：掉段后星数重置到 4/5 星，
+ * 段内正常输一局星数是变少的，只有掉段会变大。
+ *
+ * @param {object} item 场次
+ * @param {object} [prev] 时间上更早的一场
+ * @returns {{text:string,tone:'down'}|null} 不是跨大段掉段时返回 null
+ */
+export function describeCrossBandDrop (item, prev) {
+  if (toInt(item?.gameresult) !== 2 || !prev) return null
+  const job = String(item?.roleJobName || '').trim()
+  if (!job || String(prev?.roleJobName || '').trim() !== job) return null
+  const stars = toInt(item?.stars)
+  if (stars <= toInt(prev?.stars)) return null
+
+  const cross = describeCrossBandDropNames(job, prev?.roleJob, item?.roleJob, stars)
+  if (!cross || cross.from === cross.to) return null
+  return { text: `段位 ${cross.from} → ${cross.to}（${stars}星）`, tone: 'down' }
+}
+
 /**
  * 一场战绩的分数变化。巅峰赛给巅峰分，排位给段位星数，都拿不到就返回空。
  *
@@ -1182,7 +1386,12 @@ export function formatScoreChange (item, prev) {
     }
   }
 
-  const job = String(item?.roleJobName || '').trim()
+  const crossBand = describeCrossBandChange(item, prev)
+  if (crossBand) return crossBand
+  const crossDrop = describeCrossBandDrop(item, prev)
+  if (crossDrop) return crossDrop
+
+  const job = resolveBattleRankName(item, prev)
   if (!job) return null
 
   const stars = toInt(item?.stars)
@@ -1234,6 +1443,11 @@ export function formatScoreChange (item, prev) {
 
   const diff = stars - prevStars
   if (diff > 0) {
+    // 输了星数反而变大 = 掉段（王者以下掉段直接重置到 4 星：0/1 星输一局 → 4 星）。
+    // 编号缺失或没变时会走到这里，不能按星数差报「上了 N 星」——方向正好是反的
+    if (item?.gameresult === 2) {
+      return { text: `${job} ${prevStars} → ${stars}星（掉段）`, tone: 'down' }
+    }
     return { text: `${job} ${prevStars} → ${stars}星（上了${diff}星）`, tone: 'up' }
   }
   if (diff < 0) {
@@ -1524,10 +1738,12 @@ export function resolveOnlineSince (onlineTime, nowSec, observed = false) {
  * @param {number|string} sinceTime 起始时间戳（秒），一般是本次上线时刻
  * @returns {{count:number, win:number, lose:number, scoreFrom:number, scoreTo:number,
  *            jobFrom:string, starFrom:number, jobNumFrom:number,
- *            jobTo:string, jobNumTo:number, starTo:number}}
- *   jobFrom/starFrom 与 jobTo/starTo 是本次在线前后的段位与星数，全娱乐模式（无排位场次）时 jobTo 为空
+ *            jobTo:string, jobNumTo:number, starTo:number, jobSwitchWin:number}}
+ *   jobFrom/starFrom 与 jobTo/starTo 是本次在线前后的段位与星数，全娱乐模式（无排位场次）时 jobTo 为空；
+ *   jobSwitchWin 是「编号变成终点编号那一局」的胜负（1 胜 / 2 负 / 0 取不到），
+ *   用来判升段还是掉段——只看首尾星数会被「升段后又赢几局」骗到
  */
-export function summarizeSession (list = [], sinceTime = 0) {
+export function summarizeSession (list = [], sinceTime = 0, prevSnapshot = null) {
   const since = toInt(sinceTime)
   const played = since > 0
     ? (Array.isArray(list) ? list : []).filter(item => toInt(item?.dtEventTime) >= since)
@@ -1549,6 +1765,10 @@ export function summarizeSession (list = [], sinceTime = 0) {
   const ranked = played.filter(item => String(item?.roleJobName || '').trim())
   const firstRanked = ranked[ranked.length - 1]
   const lastRanked = ranked[0]
+  // 最新一局的名字也可能滞后（见 resolveBattleRankName），拿更早一场当判据
+  const listArr = Array.isArray(list) ? list : []
+  const lastIdx = lastRanked ? listArr.findIndex(x => x === lastRanked) : -1
+  const lastPrev = lastIdx >= 0 ? listArr[lastIdx + 1] : undefined
   let jobFrom = ''
   let starFrom = 0
   let jobNumFrom = 0
@@ -1559,12 +1779,35 @@ export function summarizeSession (list = [], sinceTime = 0) {
     // 判据只能是「有没有段位名」，不能拿 stars 真值判：**段内 0 星是真实值**
     // （实测 30 场里出现 2 次，1 星再输一局就是 0 星），用 `||` 兜会把它当成取不到，
     // 起点被顶成第一局打完后的星数，整段差值少算一颗
-    const snapshot = String(prev?.roleJobName || '').trim() ? prev : firstRanked
+    // 起点快照优先用调用方给的「区间之前那一局」（collectBattles 会顺手带回来）：
+    // 群报/日报传进来的 list 已经按区间裁过，list[idx+1] 必然是 undefined，
+    // 不补这一条的话每个人第一局的星数变化都会漏算
+    const outside = String(prevSnapshot?.roleJobName || '').trim() ? prevSnapshot : null
+    const snapshot = outside ||
+      (String(prev?.roleJobName || '').trim() ? prev : firstRanked)
     jobFrom = String(snapshot.roleJobName).trim()
     starFrom = toInt(snapshot.stars)
     // 回退到 firstRanked 时编号也要跟着取，漏了会让 jobNumFrom=0，
     // 下游「两边编号都有值才比编号」的判断短路，跨小段时直接相减算出 -4
     jobNumFrom = toInt(snapshot.roleJob)
+  }
+
+  // 跨段方向：找窗口内「段位编号从起点变成终点」的那一局，用它的胜负判升降。
+  // 只比首尾星数会被「升段后又赢了几局、终点星数反而更大」骗到
+  // （2026-10-22 实测：星耀I 3星 → 王者 4星，被误报成「最强王者 → 至尊星耀V」掉段）
+  const endJobNum = toInt(lastRanked?.roleJob)
+  let jobSwitchWin = 0
+  if (jobNumFrom && endJobNum && jobNumFrom !== endJobNum) {
+    let prevJob = 0
+    for (let i = played.length - 1; i >= 0; i -= 1) {
+      const job = toInt(played[i]?.roleJob)
+      if (!job) continue
+      if (prevJob && job !== prevJob && job === endJobNum) {
+        jobSwitchWin = toInt(played[i]?.gameresult)
+        break
+      }
+      prevJob = job
+    }
   }
 
   return {
@@ -1576,9 +1819,10 @@ export function summarizeSession (list = [], sinceTime = 0) {
     jobFrom,
     starFrom,
     jobNumFrom,
-    jobTo: lastRanked ? String(lastRanked.roleJobName).trim() : '',
+    jobTo: lastRanked ? resolveBattleRankName(lastRanked, lastPrev) : '',
     jobNumTo: toInt(lastRanked?.roleJob),
-    starTo: toInt(lastRanked?.stars)
+    starTo: toInt(lastRanked?.stars),
+    jobSwitchWin
   }
 }
 
@@ -1590,7 +1834,8 @@ export function summarizeSession (list = [], sinceTime = 0) {
  * 说明跨了小段（起止星数不可比）、编号下降可能是赛季重置而不是掉段。详见文件头第 3 点。
  *
  * @param {object} session summarizeSession 的返回（或同形状的对象）
- * @returns {{text:string, icon:string, tone:'up'|'down'|'flat'}|null} 没有可报的变化时返回 null
+ * @returns {{text:string, icon:string, tone:'up'|'down'|'flat', stars?:number}|null}
+ *   没有可报的变化时返回 null；stars 是净星数变化，只在同段可比时给出
  */
 export function formatStarChange (session = {}) {
   const { jobFrom, jobTo, starFrom, starTo, jobNumFrom, jobNumTo } = session
@@ -1630,19 +1875,49 @@ export function formatStarChange (session = {}) {
   // 同名段但 roleJob 小编号变了（旧体系 5 星一小段）：起止星数不可比，按编号报升降段。
   // 起点段位名靠 resolvePrevRankName 推（营地给的历史局名字恒等于终点名，见那个函数的说明）
   if (jobNumFrom && jobNumTo && jobNumFrom !== jobNumTo) {
+    // 方向优先看「跨段那一局的胜负」，不能只看首尾星数：
+    // 升段后继续赢几局，终点星数可能反而更大（实测 星耀I 3星 → 王者 4星，
+    // 被星数变大的判据误报成「最强王者 → 至尊星耀V」掉段）。
+    // jobSwitchWin 取不到（赛季重置/数据缺口）时才退回星数判据
+    const switchWin = toInt(session.jobSwitchWin)
+    const up = switchWin === 1 || (switchWin === 0 && starTo < starFrom)
+    const down = switchWin === 2 || (switchWin === 0 && starTo > starFrom)
+
+    // 升段：名字可能停在终点（已刷新）也可能停在起点（滞后），
+    // 靠 describeCrossBandNames 的端点形态补齐另一边
+    if (up) {
+      const cross = describeCrossBandNames(jobTo, jobNumFrom, jobNumTo, starTo)
+      if (cross) {
+        return { text: `段位 ${cross.from} → ${cross.to}（${starTo}星）`, icon: '📈', tone: 'up' }
+      }
+    }
+    // 掉段：名字可能停在起点（滞后）也可能停在终点（已刷新）
+    if (down) {
+      const cross = describeCrossBandDropNames(jobTo, jobNumFrom, jobNumTo, starTo)
+      if (cross) {
+        return { text: `段位 ${cross.from} → ${cross.to}（${starTo}星）`, icon: '📉', tone: 'down' }
+      }
+    }
+
     const prevName = resolvePrevRankName(jobTo, jobNumFrom, jobNumTo)
     // 推得出起点名就把两边写全（「至尊星耀II 3星 → 至尊星耀I 0星（升段）」），
     // 推不出（跨大段/赛季重置）就退回旧的半截文案，只报当前段位
     const full = (tag) => `${prevName} ${starFrom}星 → ${jobTo} ${starTo}星（${tag}）`
-    if (jobNumTo > jobNumFrom) {
+    if (up) {
       return prevName
         ? { text: full('升段'), icon: '📈', tone: 'up' }
         : { text: `${jobTo} ${starFrom} → ${starTo}星（升段）`, icon: '📈', tone: 'up' }
     }
     // 正好掉一小段（编号差 -1、能推出起点名）才敢下「掉段」的结论。
     // 掉得更多的不是掉段而是赛季重置（编号跳 7~12，实测 26→16 / 16→22），继续 flat 不下结论
-    if (prevName) {
+    if (down && prevName) {
       return { text: full('掉段'), icon: '📉', tone: 'down' }
+    }
+    // 方向取不到时才用旧体系判据：编号变大表示升段
+    if (switchWin === 0 && jobNumTo > jobNumFrom) {
+      return prevName
+        ? { text: full('升段'), icon: '📈', tone: 'up' }
+        : { text: `${jobTo} ${starFrom} → ${starTo}星（升段）`, icon: '📈', tone: 'up' }
     }
     return { text: `${jobTo} ${starFrom} → ${starTo}星`, icon: '', tone: 'flat' }
   }
@@ -1652,13 +1927,16 @@ export function formatStarChange (session = {}) {
     return {
       text: `${jobTo} ${starFrom} → ${starTo}星（${diff > 0 ? `上了${diff}` : `掉了${-diff}`}星）`,
       icon: diff > 0 ? '📈' : '📉',
-      tone: diff > 0 ? 'up' : 'down'
+      tone: diff > 0 ? 'up' : 'down',
+      // 净星数变化，供周报「上分之王」按一颗星 = 10 巅峰分折算。
+      // 只有走到这里（同名段同 jobNum）星数差才可比，其它分支不给这个字段
+      stars: diff
     }
   }
 
   // 净变化为 0（赢几局又输几局、或全程保星）也要给个说法：一行都不显示会和
   // 「取不到数据」长得一模一样，而这条推送的意义就是「今晚上了还是掉了」
-  return { text: `${jobTo} ${starTo}星（星数没变）`, icon: '⭐', tone: 'flat' }
+  return { text: `${jobTo} ${starTo}星（星数没变）`, icon: '⭐', tone: 'flat', stars: 0 }
 }
 
 /**

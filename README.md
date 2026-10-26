@@ -1,3 +1,12 @@
+## v1.0.25 — 2026-10-26
+
+- 同步 longhengmu 上游 `4d1e06b1bb67` 的 11 项提交；按逐文件三方比较合并，保留现有 AstrBot 定制。
+- 修复跨大段晋级/掉段推送、群报星数折算与上分称号；群内查询、排行和报告补充群名片，兼容 OneBot 数字群缓存及 QQ 官方字符串 ID。
+- 新增用户私聊直接发送 `#王者添加tk <营地ID> <token>` 导入自己的登录态；群聊在进入核心前拦截，LLM 工具禁止调用该凭据命令。
+- 运行副本对“同名编号大跳、缺跨段胜负、非王者段却超过 5 星”的矛盾快照保持中性并提示核对，避免赛季重置误报升段；明确胜负和正常跨段仍沿用上游。
+- 跟随上游移除登录态保活/自动续期及旧路由，保留扫码登录；不迁移、不清空或重写既有账号数据。
+- 保留普通共享令牌全库排名、12 小时缓存、全量上报独立开关、账号归属、IM 私聊、远端地址限制和原有依赖/观战服务状态。
+
 ## 2026-10-18 上游同步（AstrBot v1.0.20）
 
 - 上游固定到 `7187b9eefba0cb27a6b2131ba11e03a0550ef404`（2.0.0），归档 278 个文件，实际核心加载 48 个模块、126 条路由。
@@ -33,7 +42,7 @@
 
 GloryOfKings-Plugin 的 AstrBot 适配版
 
-![Version](https://img.shields.io/badge/version-1.0.20-blue)
+![Version](https://img.shields.io/badge/version-1.0.25-blue)
 ![AstrBot](https://img.shields.io/badge/AstrBot-4.28.1%2B-purple)
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![OneBot](https://img.shields.io/badge/OneBot11-NapCat-green)

@@ -122,7 +122,9 @@ async function rankFixture(roster,signature='222222,333333'){
  '#utils':{getImgType:()=> 'webp',readYamlFile:()=>({}),Button:{bind:()=>''},getUserAvatar:()=>'',shouldQuote:()=>false,isShareReady:()=>true,
  querySharedBind:async()=>{calls.legacy++;return {campIds:['444444']}},fetchSharedRoster:async()=>roster,uploadLocalBindings:async()=>{calls.upload++;return {ok:true}}},
  '../utils/rankStore.js':{getAllBindings:()=>[{campId:'222222',botUserId:'123456'}],readSnapshot:()=>({updatedAt:Date.now(),entries:{'222222':{}},signature}),collectRankData:async()=>({}),buildRankList:()=>[],SNAPSHOT_TTL:43200000},
- '../utils/parallel.js':{mapConcurrent},'#components':{PluginData:'/synthetic-fixture'}});
+ '../utils/parallel.js':{mapConcurrent},
+ '../utils/groupNick.js':{getNickMap:async()=>null,nickOf:()=>'',withGroupNick:name=>name},
+ '#components':{PluginData:'/synthetic-fixture'}});
  const plugin=new m.RankList();plugin.render=async(e,options)=>{calls.render=options};return{plugin,calls};
 }
 await test('global rank preserves stable roster cache despite hidden missing entries',async()=>{

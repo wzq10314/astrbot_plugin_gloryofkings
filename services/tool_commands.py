@@ -6,9 +6,12 @@ import re
 INVENTORY=json.loads((Path(__file__).resolve().parents[1]/'routes.json').read_text(encoding='utf-8'))
 PRIVATE_FILES={'campFriend.js','campIm.js','campImDeploy.js','campPrivacy.js'}
 PRIVATE_NOTICE='营地好友、消息和隐私功能仅限私聊，请私聊机器人操作。'
+TOKEN_IMPORT_NOTICE='登录态导入仅限私聊，请私聊机器人发送 #王者添加tk <营地ID> <token>。'
+TOKEN_IMPORT_RULE=re.compile(r'^#王者添加tk(?:\s|$)', re.I)
 PRIVATE_RULES=[re.compile(r['reg'],re.I if 'i' in r['flags'] else 0)
                for a in INVENTORY if a['file'] in PRIVATE_FILES
                for r in a['rules'] if r['fnc']!='tryQuote']
+PRIVATE_RULES.append(TOKEN_IMPORT_RULE)
 
 def private_only(command):
     return any(pattern.search(command) for pattern in PRIVATE_RULES)
@@ -17,7 +20,7 @@ BLOCKED_FILES={'astrbotManagement.js','campImDeploy.js','watchDeploy.js','blackL
                'cacheManager.js','campRenew.js','dataBackup.js','shareDeploy.js','shareNotify.js'}
 BLOCKED_METHODS={'tryQuote','clearAll','clearInvalidCampAuth','clearHiddenProfiles',
                  'setUrl','setToken','setAdminSecret','masterEnable','masterDisable','resync',
-                 'chat','reply','battleShortcut','setPrivacy'}
+                 'chat','reply','battleShortcut','setPrivacy','addCampToken'}
 RULES=[(a['file'],r,re.compile(r['reg'],re.I if 'i' in r['flags'] else 0))
        for a in INVENTORY for r in a['rules'] if r['fnc']!='tryQuote']
 ALIASES={'战绩':'查询战绩','查战绩':'查询战绩','我的战绩':'查询战绩','最近战绩':'查询战绩',

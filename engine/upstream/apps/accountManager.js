@@ -50,6 +50,8 @@ const OVERVIEW_OWNER_LIMIT = 60
 const USER_DATA_FILE = 'UserData.yaml'
 /** 未绑定时的教程图，裸发 #绑定营地 和本机没绑过的 #营地ID 都回它 */
 const CAMP_ID_GUIDE_IMG = '营地ID获取.png'
+/** 教程图配的文案：光有图用户不知道该发什么，格式和示例都得写出来 */
+const CAMP_ID_GUIDE_HINT = '绑定方式：#绑定营地 + 营地ID（纯数字）\n示例：#绑定营地 123456'
 
 /** 已有登录任务在跑时的统一挡回文案 */
 const LOGIN_BUSY_HINT = '当前已有一个营地登录任务在进行中，请先完成当前二维码或稍后再试'
@@ -73,7 +75,7 @@ const SCAN_LOGIN_TAIL = '\n登录成功后会自动保存登录态并绑定这�
  *    plugins/ 下每个模块追加 `?jiuli_reload=<代数>` 重新求值（见 utils/hotState.js）——
  *    模块级 Map 每代都变成新的空 Map，锁被架空：同一个人可以再发一条指令、两个扫码
  *    登录并行，各自往同一个人身上 upsert 账号，用户看到的回执与最终生效的号可能不是同一个。
- *    同仓的 campRenew / campIm / watchBattle / pushStore 都按这个约定锚了 globalThis。
+ *    同仓的 campIm / watchBattle / pushStore 都按这个约定锚了 globalThis。
  */
 const pendingWechatLoginMap = (globalThis.__gokPendingWechatLoginMap ||= new Map())
 
@@ -140,6 +142,10 @@ export class AccountManager extends plugin {
           reg: '^#清除隐藏主页\\s*(.*)$',
           fnc: 'clearHiddenProfiles',
           permission: 'master'
+        },
+        {
+          reg: new RegExp('^#王者添加tk(?:\\s+.*)?$', 'i'),
+          fnc: 'addCampToken'
         }
       ]
     })
@@ -657,6 +663,7 @@ export class AccountManager extends plugin {
   /** 「营地ID 从哪看」那张教程图 + 绑定按钮，两处回复共用同一份载荷 */
   #campIdGuidePayload() {
     return [
+      CAMP_ID_GUIDE_HINT,
       segment.image(path.join(PluginPath, 'resources', 'img', CAMP_ID_GUIDE_IMG)),
       Button.bind()
     ]
@@ -971,6 +978,53 @@ export class AccountManager extends plugin {
   }
 
   // ══════════════════ ⑤ 账号池运维（主人指令） ══════════════════
+
+  // 手动添加营地登录态：脚本抓到的 token 直接发进来，归属发送者
+  // 群里只提醒私聊，避免 token 泄露；私聊才真正处理
+  async addCampToken (e) {
+    // 教程文案只对每个用户提示第一次
+    const { userData: tkUserData, filePath: tkUserFile } = this.#loadUserData(e.user_id)
+    const firstTime = !tkUserData[e.user_id].tkPrompted
+    if (firstTime) {
+      tkUserData[e.user_id].tkPrompted = true
+      writeYamlFile(tkUserFile, tkUserData)
+    }
+    const promo = firstTime ? '\n\n教程不公开，想要的进群 972915804' : ''
+    const isGroup = e.isGroup || e.message_type === 'group' || !!e.group_id
+    if (isGroup) {
+      return e.reply('请私聊机器人发送：\n#王者添加tk <营地ID> <token>\n群里发会让 token 泄露。' + promo)
+    }
+    const msg = stripAtText(e.msg || '').trim()
+    const match = /^#王者添加tk\s+(\d{5,})\s+(\S{16,})$/.exec(msg)
+    if (!match) {
+      return e.reply('格式：\n#王者添加tk <营地ID> <token>\n\n营地ID 和 token 由共存脚本最后一行直接给出。' + promo)
+    }
+    const userId = match[1]
+    const token = match[2]
+    try {
+      const res = await fetch('https://kohcamp.qq.com/user/getcampfriends', {
+        method: 'POST',
+        headers: { token, userId, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(15000)
+      })
+      const data = await res.json()
+      if (data.returnCode !== 0) {
+        return e.reply(`token 无效：${data.returnMsg || data.returnCode}`)
+      }
+    } catch (err) {
+      return e.reply(`验证失败：${err.message || err}`)
+    }
+    const account = authStore.upsertAccount({
+      userId,
+      token,
+      ownerBotUserId: e.user_id,
+      loginPlatform: 'app',
+      resetAuthState: true
+    })
+    if (authStore.bindCampUserId) authStore.bindCampUserId(e.user_id, userId)
+    return e.reply(`已添加营地账号 ${userId}（${account.nickname || account.userName || '未知昵称'}），归属：${e.user_id}${promo}`)
+  }
 
   async showAuthPool(e) {
     const overviewData = this.#collectAuthPoolOverview()

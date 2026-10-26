@@ -17,7 +17,7 @@ ROOT = core.ROOT
 class October18Policy(unittest.TestCase):
     def test_new_routes_and_llm_read_queries(self):
         inventory = json.loads((ROOT/'routes.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(inventory), 48)
+        self.assertEqual(len(inventory), 47)
         self.assertEqual(sum(len(app['rules']) for app in inventory), 126)
         for command in ('妲己总排名', '元法总排名', '排位总排名', '巅峰总排名',
                         '排位bot排名', '巅峰bot排名', '开黑列表'):

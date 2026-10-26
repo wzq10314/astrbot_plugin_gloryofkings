@@ -22,6 +22,48 @@ def adapt_roster_upload_consent(source: str) -> str:
     return source.replace(anchor, replacement)
 
 
+def adapt_group_nick_cache(source: str) -> str:
+    """Yunzai uses string IDs here; the OneBot bridge caches numeric group IDs."""
+    before = "const cached = globalThis.Bot?.gml?.get?.(groupId)"
+    after = r"""const numericId = /^\d+$/.test(String(groupId)) ? Number(groupId) : NaN
+  const cached = globalThis.Bot?.gml?.get?.(groupId) ||
+    (Number.isSafeInteger(numericId) ? globalThis.Bot?.gml?.get?.(numericId) : null)"""
+    if source.count(before) != 1:
+        raise ValueError('Upstream group nickname cache hook changed')
+    return source.replace(before, after)
+
+
+def adapt_rank_reset_snapshot(source: str) -> str:
+    """Only neutralize contradictory same-name snapshots with no known switch result."""
+    anchor = """export function formatStarChange (session = {}) {
+  const { jobFrom, jobTo, starFrom, starTo, jobNumFrom, jobNumTo } = session
+"""
+    dependency = "import { rankBand, isRankJump } from './rankTrend.js'"
+    marker = '// AstrBot: a non-king tier cannot carry more than five segment stars.'
+    if source.count(anchor) != 1 or source.count(dependency) != 1 or marker in source:
+        raise ValueError('Upstream rank reset snapshot hook changed')
+    guard = """  // AstrBot: a non-king tier cannot carry more than five segment stars.
+  // With no cross-tier win/loss signal, a large ID jump is an ambiguous snapshot,
+  // not evidence of promotion. Preserve all normal and explicitly decided cases.
+  const astrbotSwitchWin = toInt(session.jobSwitchWin)
+  const astrbotBandFrom = rankBand(jobFrom)
+  const astrbotBandTo = rankBand(jobTo)
+  const astrbotNumFrom = toInt(jobNumFrom)
+  const astrbotNumTo = toInt(jobNumTo)
+  const astrbotConflictingStars =
+    (astrbotBandFrom > 0 && astrbotBandFrom < 7 && toInt(starFrom) > 5) ||
+    (astrbotBandTo > 0 && astrbotBandTo < 7 && toInt(starTo) > 5)
+  if (jobFrom && jobFrom === jobTo && astrbotNumFrom && astrbotNumTo &&
+      astrbotNumFrom !== astrbotNumTo && astrbotSwitchWin !== 1 && astrbotSwitchWin !== 2 &&
+      astrbotConflictingStars && isRankJump(
+        { band: astrbotBandFrom, jobNum: astrbotNumFrom },
+        { band: astrbotBandTo, jobNum: astrbotNumTo })) {
+    return { text: `段位记录跳变：${jobFrom} ${starFrom} → ${starTo}星（待核对）`, icon: '', tone: 'flat' }
+  }
+"""
+    return source.replace(anchor, anchor + guard)
+
+
 def adapt_deploy_errors(source: str, helper: Path) -> str:
     """Replace network diagnostics only in the runtime copy; upstream stays exact."""
     replacements = (
@@ -172,6 +214,14 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
     share_store = target / 'utils/shareStore.js'
     share_store.write_text(adapt_roster_upload_consent(share_store.read_text(encoding='utf-8')),
                            encoding='utf-8')
+    push_store = target / 'utils/pushStore.js'
+    push_temp = push_store.with_name(push_store.name + '.astrbot-tmp')
+    push_temp.write_text(adapt_rank_reset_snapshot(push_store.read_text(encoding='utf-8')),
+                         encoding='utf-8')
+    push_temp.replace(push_store)
+    group_nick = target / 'utils/groupNick.js'
+    group_nick.write_text(adapt_group_nick_cache(group_nick.read_text(encoding='utf-8')),
+                          encoding='utf-8')
     help_file = target / 'apps/help.js'
     help_source = help_file.read_text(encoding='utf-8')
     for command in ('#开启王者自动签到', '#关闭王者自动签到'):
