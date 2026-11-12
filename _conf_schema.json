@@ -310,5 +310,11 @@
     "description": "全量绑定上报 默认关闭 开启后会把本机所有数字QQ用户ID 营地ID列表和当前营地ID发送至你配置的共享库 仅在明确需要全库排行榜时由主人自行开启 不影响原有用户主动分享",
     "type": "bool",
     "default": false
+  },
+  "signPrivateFallbackToGroup": {
+    "description": "签到私聊失败时转发共同群（默认关闭）",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后，自动签到报告私聊未确认送达时，尝试在一个已确认号主在场的共同群 @ 号主发送。报告内容将对群成员可见；关闭时保持私聊，不转发到群。"
   }
 }

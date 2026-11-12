@@ -87,6 +87,9 @@ const sign=await load('apps/signIn.js', {
     summarizeViews:()=>({okCount:1}),groupByOwner:()=>new Map()},
   '../utils/campSign.js':{buildSignView:info=>({...info,textFallback:'fixture text fallback'})},
   '../utils/privateMsg.js':{sendPrivate:async(owner,content,{bot})=>{signSends.push({owner,content,bot});return privateDelegate?privateDelegate(owner,content,{bot}):{ok:!(failImageSend&&Array.isArray(content)),reason:'fixture-send'}}},
+  // New upstream group fallback is never allowed in these private-delivery tests.
+  '../utils/signReportFallback.js':{randomCommonGroup:async()=>{throw Error('Unexpected group fallback in private-delivery test')}},
+  '../utils/adapter.js':{pickGroupSafe:()=>{throw Error('Unexpected group delivery in private-delivery test')}},
   '../utils/masterMsg.js':{sendMaster:async()=>false},
   '../utils/hotState.js':{hotBox:()=>({current:null})},
   '../utils/taskCtl.js':{rescheduleOwnTask(){},isCronOn:()=>false},

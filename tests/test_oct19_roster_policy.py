@@ -66,7 +66,7 @@ class October19RosterPolicy(unittest.TestCase):
 
     def test_vendor_files_match_pinned_manifest(self):
         up = json.loads((ROOT/'UPSTREAM.json').read_text(encoding='utf-8'))
-        self.assertEqual(up['commit'], '4d1e06b1bb673866eab621aa47650ca0bc78506f')
+        self.assertEqual(up['commit'], 'a6b28b5761ceda6c7747de89a1b2b100bc606d38')
         for name, expected in up['files'].items():
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT/'engine/upstream'/name).read_bytes()).hexdigest(), expected)

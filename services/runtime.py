@@ -6,6 +6,7 @@ import re
 import shutil
 import yaml
 from .pm2_compat import adapt_pm2
+from .ranking_cache import adapt_rank_cache, adapt_rank_status, adapt_hero_rank_status
 
 
 def adapt_roster_upload_consent(source: str) -> str:
@@ -109,12 +110,45 @@ def adapt_private_receipts(source: str) -> str:
     after = """(result.retcode === undefined || result.retcode === 0) &&
     (pickMessageId(result) || (api?.adapter?.name === 'QQOfficial' &&
       result._astrbot_send_completed === true)))"""
-    if (source.count(before) != 1 or source.count('confirmed(result)') != 2 or
-            source.count('function confirmed (result)') != 1):
+    if (source.count(before) != 1 or source.count('isConfirmedReceipt(result)') != 2 or
+            source.count('export function isConfirmedReceipt (result)') != 1):
         raise ValueError('Upstream private receipt hook changed')
     return (source.replace(before, after)
-            .replace('function confirmed (result)', 'function confirmed (result, api)')
-            .replace('confirmed(result)', 'confirmed(result, api)'))
+            .replace('function isConfirmedReceipt (result)', 'function isConfirmedReceipt (result, api)')
+            .replace('isConfirmedReceipt(result)', 'isConfirmedReceipt(result, api)'))
+
+
+
+def adapt_sign_report_fallback(source: str) -> str:
+    """Keep private reports private unless the owner enables common-group fallback."""
+    anchor = "        if (!target?.groupId) {\n          // 私聊失败只转到号主的一个随机共同群"
+    receipt = 'const receipt = await group.sendMsg([segment.at(owner), image || textFallback])'
+    if (source.count(anchor) != 1 or source.count(receipt) != 1 or
+            source.count('isConfirmedReceipt(receipt)') != 1):
+        raise ValueError('Upstream sign report delivery hook changed')
+    gate = """        if (!target?.groupId && Config.getDefOrConfig('config')?.signPrivateFallbackToGroup !== true) {
+          logger.warn(`[${PluginName}] 签到私聊报告未确认送达，未开启转群，本轮停止投递`)
+          continue
+        }
+"""
+    return source.replace(anchor, gate + anchor).replace(
+        'isConfirmedReceipt(receipt)', 'isConfirmedReceipt(receipt, bot)')
+
+
+def adapt_sign_common_group_membership(source: str) -> str:
+    """Never treat a stale cached membership as permission to publish a report."""
+    before = """      let members = cache?.get?.(groupId) || cache?.get?.(String(groupId)) || cache?.get?.(normalizeId(groupId))
+      if (!members?.size || typeof members.has !== 'function') {
+        const group = pickGroupSafe(groupId, sender)
+        members = await group?.getMemberMap?.()
+      }"""
+    after = """      // AstrBot: confirm current membership immediately before group delivery.
+      // Old cached presence is not proof that the recipient is still in this group.
+      const group = pickGroupSafe(groupId, sender)
+      const members = await group?.getMemberMap?.()"""
+    if source.count(before) != 1:
+        raise ValueError('Upstream common-group membership hook changed')
+    return source.replace(before, after)
 
 
 def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blacklist=()):
@@ -197,7 +231,10 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
         file.write_text(text.replace(anchor, hook+anchor), encoding='utf-8')
     # These two upstream commands change one bot-wide cron, not just this user.
     sign_file = target / 'apps/signIn.js'
-    sign = sign_file.read_text(encoding='utf-8')
+    sign = adapt_sign_report_fallback(sign_file.read_text(encoding='utf-8'))
+    fallback_file = target / 'utils/signReportFallback.js'
+    fallback_file.write_text(adapt_sign_common_group_membership(
+        fallback_file.read_text(encoding='utf-8')), encoding='utf-8')
     for method in ('enableAuto', 'disableAuto'):
         anchor = "fnc: '" + method + "'"
         if sign.count(anchor) != 1:
@@ -214,6 +251,15 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
     share_store = target / 'utils/shareStore.js'
     share_store.write_text(adapt_roster_upload_consent(share_store.read_text(encoding='utf-8')),
                            encoding='utf-8')
+    for relative, adapter in (
+        ('utils/rankStore.js', adapt_rank_cache),
+        ('apps/rankList.js', adapt_rank_status),
+        ('apps/heroPowerRank.js', adapt_hero_rank_status),
+    ):
+        rank_file = target / relative
+        rank_temp = rank_file.with_name(rank_file.name + '.astrbot-tmp')
+        rank_temp.write_text(adapter(rank_file.read_text(encoding='utf-8')), encoding='utf-8')
+        rank_temp.replace(rank_file)
     push_store = target / 'utils/pushStore.js'
     push_temp = push_store.with_name(push_store.name + '.astrbot-tmp')
     push_temp.write_text(adapt_rank_reset_snapshot(push_store.read_text(encoding='utf-8')),
@@ -253,6 +299,7 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
         if not file.exists(): file.write_text(yaml.safe_dump(initial),encoding='utf-8')
     defaults = yaml.safe_load((source / 'config/default_config/config.yaml').read_text(encoding='utf-8'))
     defaults['remoteAccountAllowedUrls'] = []
+    defaults['signPrivateFallbackToGroup'] = False
     # New scheduled/social actions are opt-in in AstrBot; existing explicit values survive.
     defaults['campSignCron'] = ''
     defaults['campSignAutoTask'] = False
@@ -266,6 +313,7 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
     template['teamUpEnabled'] = False
     template['teamBroadcastGroups'] = []
     template['shareRosterUploadEnabled'] = False
+    template['signPrivateFallbackToGroup'] = False
     (target / 'config/default_config/config.yaml').write_text(
         yaml.safe_dump(template, allow_unicode=True, sort_keys=False), encoding='utf-8')
     config_file = target / 'config/config/config.yaml'

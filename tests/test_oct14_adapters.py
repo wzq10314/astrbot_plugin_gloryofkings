@@ -42,7 +42,7 @@ class October14Adapters(unittest.TestCase):
         adapted = runtime_module.adapt_private_receipts(before.decode('utf-8'))
         self.assertIn("api?.adapter?.name === 'QQOfficial'",adapted)
         self.assertIn('result._astrbot_send_completed === true',adapted)
-        self.assertEqual(adapted.count('confirmed(result, api)'),2)
+        self.assertEqual(adapted.count('isConfirmedReceipt(result, api)'),2)
         self.assertEqual(file.read_bytes(),before)
         for broken in ('',before.decode('utf-8')*2):
             with self.assertRaises(ValueError):
