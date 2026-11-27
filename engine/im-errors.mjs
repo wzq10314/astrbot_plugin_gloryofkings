@@ -8,7 +8,10 @@ export function imSendFailure(result) {
   if(result?.code==='no-account')reason='发送账号未登录或登录凭据不完整';
   else {
     const error=String(result?.error||'');
-    if(/缺 selfUserId \/ toUserId \/ message/.test(error))reason='发送账号、收件人或正文参数缺失';
+    let review=String(result?.error||result?.raw?.retMsg||result?.raw?.returnMsg||'');
+    try { review=decodeURIComponent(review); } catch {}
+    if(String(code)==='-30099'||/您发送的信息非法[，,]?\s*请注意言行/.test(review))reason='消息未通过营地内容审核，请修改措辞';
+    else if(/缺 selfUserId \/ toUserId \/ message/.test(error))reason='发送账号、收件人或正文参数缺失';
     else if(/fetch failed|ECONN|ETIMEDOUT|timeout|aborted/i.test(error))reason='服务端请求营地接口时发生网络异常或超时';
   }
   return '未确认发送成功：'+reason+(code!==undefined?`（错误码：${code}）`:'（未返回可展示错误码）')+

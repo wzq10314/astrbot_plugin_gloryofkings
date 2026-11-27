@@ -8,13 +8,24 @@ PRIVATE_FILES={'campFriend.js','campIm.js','campImDeploy.js','campPrivacy.js'}
 PRIVATE_NOTICE='营地好友、消息和隐私功能仅限私聊，请私聊机器人操作。'
 TOKEN_IMPORT_NOTICE='登录态导入仅限私聊，请私聊机器人发送 #王者添加tk <营地ID> <token>。'
 TOKEN_IMPORT_RULE=re.compile(r'^#王者添加tk(?:\s|$)', re.I)
+SCAN_LOGIN_NOTICE='营地扫码登录必须私聊，请私聊机器人再发命令。'
+SCAN_LOGIN_METHODS={'wechatGlobalScanLogin','qqGlobalScanLogin'}
+SCAN_LOGIN_RULES=[re.compile(r['reg'],re.I if 'i' in r['flags'] else 0)
+                  for a in INVENTORY if a['file']=='accountManager.js'
+                  for r in a['rules'] if r['fnc'] in SCAN_LOGIN_METHODS]
 PRIVATE_RULES=[re.compile(r['reg'],re.I if 'i' in r['flags'] else 0)
                for a in INVENTORY if a['file'] in PRIVATE_FILES
                for r in a['rules'] if r['fnc']!='tryQuote']
 PRIVATE_RULES.append(TOKEN_IMPORT_RULE)
+PRIVATE_RULES.extend(SCAN_LOGIN_RULES)
 
 def private_only(command):
     return any(pattern.search(command) for pattern in PRIVATE_RULES)
+
+def private_notice(command):
+    if TOKEN_IMPORT_RULE.search(command):return TOKEN_IMPORT_NOTICE
+    if any(pattern.search(command) for pattern in SCAN_LOGIN_RULES):return SCAN_LOGIN_NOTICE
+    return PRIVATE_NOTICE
 
 BLOCKED_FILES={'astrbotManagement.js','campImDeploy.js','watchDeploy.js','blackList.js',
                'cacheManager.js','campRenew.js','dataBackup.js','shareDeploy.js','shareNotify.js'}

@@ -42,7 +42,7 @@ const push=await load('utils/campImPush.js', {
   './avatar.js': {qlogoUrl:()=>''},
   './campImImage.js': {extractImages,photoMark},
   './fileUtils.js': {getLocalImage:async url=>{downloads.push(url);return photo}},
-  '../../../lib/puppeteer/puppeteer.js': {default:{screenshot:async(name,data)=>{screenshots.push({name,data});if(imageMode==='failure')throw Error('fixture rendering failure');return {type:'rendered-card'}}}},
+  '../utils/uiRender.js': {default:{screenshot:async(name,data)=>{screenshots.push({name,data});if(imageMode==='failure')throw Error('fixture rendering failure');return {type:'rendered-card'}}}},
   './imageType.js': {getImgType:()=> 'png'}
 });
 const photoMsg={selfUserId:'camp',fromUserId:'friend',fromRoleName:'Fixture Friend',fromRoleIcon:'https://example.invalid/avatar.png',text:'',time:123,
@@ -79,7 +79,7 @@ let signMode='image', failImageSend=false, signSends=[], signScreens=[];
 const alternateBot={pickFriend:id=>({getInfo:async()=>({nickname:'Friend '+id})})};
 globalThis.Bot={pickFriend:id=>({getInfo:async()=>({nickname:'Default '+id})}),alternate:alternateBot};
 const sign=await load('apps/signIn.js', {
-  '../../../lib/puppeteer/puppeteer.js':{default:{screenshot:async(name,data)=>{signScreens.push(data);return signMode==='image'?{type:'fixture-sign-image'}:false}}},
+  '../utils/uiRender.js':{default:{screenshot:async(name,data)=>{signScreens.push(data);return signMode==='image'?{type:'fixture-sign-image'}:false}}},
   '#utils':{shouldQuote:()=>false,getImgType:()=> 'png',AT_HEAD:'',AT_TAIL:''},
   '#components':{Config:{getDefOrConfig:()=>({campSignCron:''})},PluginName:'Fixture'},
   '../utils/authStore.js':{default:{}},

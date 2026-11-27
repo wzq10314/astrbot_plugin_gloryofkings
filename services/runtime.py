@@ -7,6 +7,8 @@ import shutil
 import yaml
 from .pm2_compat import adapt_pm2
 from .ranking_cache import adapt_rank_cache, adapt_rank_status, adapt_hero_rank_status
+from .nov27_compat import (adapt_camp_id_guide, adapt_render_background, adapt_hero_list_cache,
+                          adapt_endpoint_cache, adapt_private_cache_writes)
 
 
 def adapt_roster_upload_consent(source: str) -> str:
@@ -205,12 +207,25 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
     for name in ('campIm.js', 'campFriend.js'):
         file = target/'apps'/name
         text = file.read_text(encoding='utf-8')
-        anchor = "return e.reply('没发出去，稍后再试', shouldQuote())"
+        anchor = 'return e.reply(client.sendFailureText(res), shouldQuote())'
         if text.count(anchor) != 1:
             raise ValueError('Upstream IM failure hook changed: '+name)
         helper = (engine/'im-errors.mjs').resolve().as_uri()
         text = f'import {{imSendFailure}} from {json.dumps(helper)};\n'+text
+        raw_log = ('    logger.warn(`[营地消息] 回复失败：${JSON.stringify(res).slice(0, 200)}`)' if name == 'campIm.js'
+                   else "    logger.warn(`[${PluginName}] 营地私聊失败：${res?.error || '(无)'} ${JSON.stringify(res?.raw || {}).slice(0, 200)}`)")
+        if text.count(raw_log) != 1:
+            raise ValueError('Upstream private IM log hook changed: '+name)
+        text = text.replace(raw_log, "    logger.warn('[营地消息] 未确认投递')")
         file.write_text(text.replace(anchor, 'return e.reply(imSendFailure(res), shouldQuote())'), encoding='utf-8')
+    for relative, adapter in (
+        ('utils/campIdGuide.js', adapt_camp_id_guide),
+        ('components/RenderTheme.js', adapt_render_background),
+        ('utils/api.js', adapt_endpoint_cache),
+        ('utils/safeStore.js', adapt_private_cache_writes),
+    ):
+        adapted = target / relative
+        adapted.write_text(adapter(adapted.read_text(encoding='utf-8')), encoding='utf-8')
     # Keep vendored files byte-exact; apply explicit adapter hooks only to runtime copies.
     for name in ('campImDeploy.js', 'watchDeploy.js'):
         file = target/'apps'/name
@@ -254,7 +269,7 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
     for relative, adapter in (
         ('utils/rankStore.js', adapt_rank_cache),
         ('apps/rankList.js', adapt_rank_status),
-        ('apps/heroPowerRank.js', adapt_hero_rank_status),
+        ('apps/heroPowerRank.js', lambda s: adapt_hero_rank_status(adapt_hero_list_cache(s))),
     ):
         rank_file = target / relative
         rank_temp = rank_file.with_name(rank_file.name + '.astrbot-tmp')
@@ -276,6 +291,8 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
             raise ValueError('Upstream sign help hook changed: ' + command)
         help_source = help_source.replace(anchor, "{ ownerOnly: true, cmd: '" + command + "',")
     help_source = help_source.replace('每天 7:30 也会自动签', '管理员启用后每天 7:30 自动签')
+    for label in ('微信', 'QQ'):
+        help_source = help_source.replace(label + '扫码登录，自动绑定', label + '扫码登录（私聊），自动绑定')
     help_file.write_text(help_source, encoding='utf-8')
     (destination / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
     # npm dependencies are resolved by loader.mjs for upstream imports.

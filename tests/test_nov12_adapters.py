@@ -41,8 +41,8 @@ class November12Adapters(unittest.TestCase):
         self.assertEqual(p.read_bytes(), raw)
 
     def test_registered_and_displayed_versions_agree(self):
-        self.assertIn("'王者营地全功能核心 AstrBot 适配', '1.0.27')", (ROOT/'main.py').read_text('utf-8'))
-        self.assertEqual(yaml.safe_load((ROOT/'metadata.yaml').read_text('utf-8'))['version'], 'v1.0.27')
+        version = yaml.safe_load((ROOT/'metadata.yaml').read_text('utf-8'))['version']
+        self.assertIn(f"'王者营地全功能核心 AstrBot 适配', '{version.removeprefix('v')}')", (ROOT/'main.py').read_text('utf-8'))
 
 if __name__ == '__main__':
     unittest.main()

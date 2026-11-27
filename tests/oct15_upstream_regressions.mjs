@@ -121,7 +121,7 @@ let owned = [], apiCalls = [], replies = [];
 const privacyMenu = [{className: 'Fixture', privacyItem: [{id: 1, privacyId: 9, name: '我的比赛',
   detailInfo: [{friendTypeId: 5, name: '陌生人', status: 0}]}]}];
 const {CampPrivacy} = await load('apps/campPrivacy.js', {
-  '../../../lib/puppeteer/puppeteer.js': {default: {screenshot: forbidden}},
+  '../utils/uiRender.js': {default: {screenshot: forbidden}},
   '#utils': {shouldQuote: () => false, getImgType: () => 'png', AT_HEAD: '^', AT_TAIL: '$'},
   '../utils/authStore.js': {default: {listGlobalAccountsByOwner: () => owned,
     getCurrentCampUserId: () => '222', listAccounts: () => owned}},

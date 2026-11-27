@@ -54,6 +54,7 @@ import {
   summarizeSession,
   resolveOnlineSince,
   formatBattleText,
+  resolveBatchRankNames,
   formatGamingText,
   formatGamingHintText,
   formatOnlineText,
@@ -1124,7 +1125,7 @@ export class GameRecordPush extends plugin {
     // 也不能让用户完全不知道有人在打（2026-09-20 改，原先这里卡死了整整两天）。
     // ⚠️ 顺手把这一行的坐标（watcher/owners/userId/roleId）带出来给 sendHint，
     //    别让它只发 battleID —— 少了 owners 那边会裸查整个账号池（见 findFriend 注释）
-    const friend = await this.findFriend(sub.campId)
+    const friend = await this.findFriend(sub.campId, data.gaming?.battleId)
     if (friend === false) {
       logger.mark(`[王者推送] ${qq} 的营地 ${sub.campId} 不是任何全局账号的好友，不发开播提示`)
       // 开不了播，但开局这件事照说（同上：checkBattle 已经不发那一条了）
@@ -1299,7 +1300,7 @@ export class GameRecordPush extends plugin {
         //    当天 20:18 上线时观战服务还没部署（22:24 才创建），闸门从头到尾查不到。
         //    宁可发一条「可能开不了」的提示，也不能让用户完全不知道他在打。
         // ⚠️ 顺手把坐标带出来给 sendHint（同上，少了 owners 那边会裸查整个账号池）
-        const friend = await this.findFriend(sub.campId)
+        const friend = await this.findFriend(sub.campId, data.gaming?.battleId)
         if (friend === null) {
           if (now - S.lastFriendNullLogAt > 5 * 60 * 1000) {
             S.lastFriendNullLogAt = now
@@ -1357,14 +1358,15 @@ export class GameRecordPush extends plugin {
    *    这里本来就要调 `/api/friends`，返回里 `playing` 那几行**天然带着** watcher/owners，
    *    顺手捞出来交给 `sendHint` 就行 —— **零额外请求**。
    */
-  async findFriend (campId) {
+  async findFriend (campId, battleId) {
     const id = String(campId || '')
     if (!id) return false
     try {
       const data = await callWatchApi('/api/friends')
       if (!data?.ok) return null
       if (!(data.friendCampIds || []).includes(id)) return false
-      const record = (data.playing || []).find(p => String(p.campId) === id) || null
+      const record = (data.playing || []).find(p =>
+        String(p.campId) === id && Boolean(battleId) && String(p.battleId) === String(battleId)) || null
       return { record }
     } catch (error) {
       logger.debug(`[王者推送] 查好友失败（观战服务没起？）：${error.message}`)
@@ -1387,6 +1389,13 @@ export class GameRecordPush extends plugin {
    * @param {Record<string,string>} [heroMap] heroId -> 英雄名（合并文案里带英雄与场次胜率）
    */
   async sendHint (qq, sub, gaming, minutes, heroMap = {}, coord = null) {
+    const battleID = String(gaming?.battleId || '')
+    const campId = String(sub.campId || '')
+    if (!battleID || !campId) {
+      // 战绩缺少局号时只报开局，避免把好友缓存中的旧局记成当前局。
+      const name = await this.resolveDisplayName(qq, sub)
+      return this.send(qq, sub, formatGamingText(gaming, heroMap, name))
+    }
     // ⚠️⚠️ **名字优先用营地实时返回的角色名**（2026-10-05 修）。
     //    原先写的是 `sub.roleName || 群名片`，而 `#营地开播` 回话时用的是
     //    `/api/friends` 里那一行的 `nick`（= 营地实时 roleName）—— **两个不同源**：
@@ -1427,8 +1436,8 @@ export class GameRecordPush extends plugin {
           method: 'POST',
           body: {
             groupId: gid,
-            battleID: String(gaming?.battleId || coord?.battleId || ''),
-            campId: String(sub.campId || ''),
+            battleID,
+            campId,
             // ⚠️ 用洗净后的名字，和上面文案里显示的**完全一致**（引用开播按它匹配）
             nick: display,
             // ⚠️ 这四个是 `#营地开播` 复查/取流的关键：缺了 owners 它会退化成查全部账号
@@ -1490,13 +1499,20 @@ export class GameRecordPush extends plugin {
     const shown = fresh.slice(-MAX_DETAIL_BATTLES)
     const omitted = fresh.length - shown.length
 
+    // 营地整批只给一个段位名（查询时刻的当前段位），逐局校正后再比，
+    // 否则补推/连打时所有历史局都会被写成当前段位
+    const rankNames = resolveBatchRankNames(fullList)
+
     const blocks = shown.map((item, idx) => {
       // 段位星数要和时间上更早的那场比，列表是倒序的，所以是 index + 1
       const index = fullList.findIndex(x => String(x.gameSeq || '') === String(item.gameSeq || ''))
       const prev = index >= 0 ? fullList[index + 1] : undefined
+      // 校正后的名字注入副本再交给文案层，不动 fullList 本身（连胜计算还要用原列表）
+      const itemForText = index >= 0 && rankNames[index] ? { ...item, roleJobName: rankNames[index] } : item
+      const prevForText = index >= 0 && rankNames[index + 1] ? { ...prev, roleJobName: rankNames[index + 1] } : prev
       // 只有最新那局（数组最后一项）配了详情图，它才用精简文案；补推的旧局仍是完整文字
       const brief = hasImage && idx === shown.length - 1
-      return formatBattleText(item, prev, heroMap, { brief })
+      return formatBattleText(itemForText, prevForText, heroMap, { brief })
     })
 
     // 昵称里的私有区图标和不可见字符要洗掉，否则群里显示成豆腐块（和开局/上下线同一套规则）
@@ -1543,7 +1559,7 @@ export class GameRecordPush extends plugin {
       return false
     }
 
-    const message = [text]
+    const message = []
 
     if (image) {
       message.push(image)
@@ -1552,6 +1568,9 @@ export class GameRecordPush extends plugin {
       const icon = await getLocalImage(iconUrl)
       if (icon) message.push(segment.image(icon))
     }
+
+    // 图片是主体，文案放在图片下方；无图时仍只发送原文案。
+    message.push(text)
 
     let ok = 0
     for (const groupId of groups) {

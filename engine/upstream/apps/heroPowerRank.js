@@ -1,5 +1,9 @@
-import puppeteer from '../../../lib/puppeteer/puppeteer.js'
+import puppeteer from '../utils/uiRender.js'
+import { heroPowerColor } from '../utils/heroPowerColor.js'
 import { getImgType, shouldQuote, stripAtText, fetchSharedRoster, uploadLocalBindings } from '#utils'
+import fs from 'node:fs'
+import path from 'node:path'
+import { PluginData } from '#components'
 import ApiService from '../utils/api.js'
 import { dedupeTargets } from '../utils/rankStore.js'
 import { isHeroPowerReady, queryHeroPowerRank } from '../utils/heroPowerShare.js'
@@ -28,6 +32,72 @@ const MAX_ROWS = 20
 /** 现查结果缓存：24 个绑定扫一遍实测 28 秒左右，5 分钟内重复查直接复用 */
 const CACHE_TTL_MS = 5 * 60 * 1000
 const scanCache = new Map()
+
+/**
+ * 全量英雄列表按 **campId** 缓存。
+ *
+ * `#英雄名总排名` 一次要扫本机绑定 + 共享库全库名单（2026-11-18 实测 83 + 118 个），
+ * 每个号一次 `h5getherolist`；而营地这个端点的配额是整机共享的，昨晚连着查十几个英雄
+ * = 两小时上千次，直接把端点打到 -32002（换账号都没用）。战力变化很慢，
+ * 24 小时内换英雄查直接复用同一份列表，每个号每天只拉一次。
+ */
+const HERO_LIST_TTL_MS = 24 * 60 * 60 * 1000
+const heroListCache = new Map()
+
+// 缓存落盘：只放内存的话每次重启都清空，第一次总排名又会全量扫 200 个号，
+// 正好把刚恢复的端点再打限流（2026-11-18 一天重启了好几次）。
+const HERO_LIST_CACHE_FILE = path.join(PluginData, 'HeroListCache.json')
+let heroListCacheLoaded = false
+let heroListSaveTimer = null
+
+function loadHeroListCache () {
+  if (heroListCacheLoaded) return
+  heroListCacheLoaded = true
+  try {
+    const raw = JSON.parse(fs.readFileSync(HERO_LIST_CACHE_FILE, 'utf8'))
+    for (const [key, item] of Object.entries(raw || {})) {
+      if (Array.isArray(item?.list) && Date.now() - Number(item.at) < HERO_LIST_TTL_MS) {
+        heroListCache.set(key, { at: Number(item.at), list: item.list })
+      }
+    }
+  } catch {
+    // 没有缓存文件 / 内容坏了都当空缓存，重新扫就是
+  }
+}
+
+function scheduleSaveHeroListCache () {
+  if (heroListSaveTimer) return
+  heroListSaveTimer = setTimeout(() => {
+    heroListSaveTimer = null
+    try {
+      fs.writeFileSync(HERO_LIST_CACHE_FILE, JSON.stringify(Object.fromEntries(heroListCache)), 'utf8')
+    } catch (error) {
+      logger.error(`[英雄战力排名] 英雄列表缓存写盘失败: ${error.message}`)
+    }
+  }, 2000)
+  heroListSaveTimer.unref?.()
+}
+
+async function getHeroListCached (campId, botUserId) {
+  const key = String(campId)
+  loadHeroListCache()
+  const hit = heroListCache.get(key)
+  if (hit && Date.now() - hit.at < HERO_LIST_TTL_MS) return hit.list
+
+  const res = await ApiService.getGameHeroList(campId, botUserId)
+  // 只留 scanOne 用到的字段：完整 133 条 × 全部字段落盘会有好几 MB
+  const list = (res?.data?.heroList || []).map(hero => ({
+    name: hero.name,
+    heroId: hero.heroId,
+    heroFightPower: hero.heroFightPower
+  }))
+  // 空列表不缓存：可能只是这次被限流/隐私异常，下次还要重试
+  if (list.length) {
+    heroListCache.set(key, { at: Date.now(), list })
+    scheduleSaveHeroListCache()
+  }
+  return list
+}
 
 /** 元流之子五个分身的缩写展开 */
 const YUAN_FORMS = { 法: '法师', 射: '射手', 辅: '辅助', 坦: '坦克', 刺: '刺客' }
@@ -62,9 +132,9 @@ async function scanOne (campId, botUserId, heroName) {
     const roleId = profile?.data?.targetRoleId
     if (!roleId) return null
 
-    const heroList = await ApiService.getGameHeroList(campId, botUserId)
+    const heroList = await getHeroListCached(campId, botUserId)
     const want = normHeroName(heroName)
-    const hit = (heroList?.data?.heroList || []).find(
+    const hit = heroList.find(
       hero => normHeroName(hero.name) === want
     )
     const power = Number(hit?.heroFightPower) || 0
@@ -225,7 +295,7 @@ export class HeroPowerRank extends plugin {
         ? `${HERO_IMG_BASE}/${heroId}00.jpg?imageMogr2/thumbnail/x170/crop/270x170/gravity/east`
         : '',
       total: rows.length,
-      list: rows
+      list: rows.map(row => ({ ...row, powerColor: heroPowerColor(row.power) }))
     })
 
     if (!img) return e.reply('战力排名出图失败，稍后再试', shouldQuote())

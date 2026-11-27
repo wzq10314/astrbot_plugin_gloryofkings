@@ -52,7 +52,8 @@ class RankingHealthTests(unittest.TestCase):
     def test_hidden_profiles_are_not_reported_as_transport_failures(self):
         transformed = HOOKS.adapt_hero_rank_status((ROOT / 'engine/upstream/apps/heroPowerRank.js').read_text('utf-8'))
         self.assertIn('if (Number(profile?.returnCode) === -10107) return null', transformed)
-        self.assertIn('if (Number(heroList?.returnCode) === -10107) return null', transformed)
+        self.assertIn('if (cached.hidden) return null', transformed)
+        self.assertIn('if (cached.queryFailed) return { queryFailed: true }', transformed)
 
 
 if __name__ == '__main__':

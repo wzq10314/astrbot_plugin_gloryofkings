@@ -13,10 +13,10 @@ from .services.bridge import Bridge, BridgeError, ENGINE
 from .services.official import OfficialBridge, PLATFORMS as OFFICIAL_PLATFORMS, account_id
 from .services.dependencies import EngineDependencies
 from .services.tool_commands import normalize as normalize_tool_command
-from .services.tool_commands import private_only, PRIVATE_NOTICE, TOKEN_IMPORT_RULE, TOKEN_IMPORT_NOTICE
+from .services.tool_commands import private_only, private_notice, PRIVATE_NOTICE
 
 
-@register('astrbot_plugin_gloryofkings', 'wzq10314', '王者营地全功能核心 AstrBot 适配', '1.0.27')
+@register('astrbot_plugin_gloryofkings', 'wzq10314', '王者营地全功能核心 AstrBot 适配', '1.0.28')
 class GloryOfKingsPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -176,7 +176,7 @@ class GloryOfKingsPlugin(Star):
         if not text or str(data['user_id'])==str(event.message_obj.self_id): return
         if data['isGroup'] and private_only(text):
             event.stop_event()
-            notice = TOKEN_IMPORT_NOTICE if TOKEN_IMPORT_RULE.search(text) else PRIVATE_NOTICE
+            notice = private_notice(text)
             await event.send(event.plain_result(notice)); return
         if text in {'#王者依赖状态','#王者依赖安装','#王者浏览器安装'}:
             event.stop_event()
@@ -264,7 +264,7 @@ class GloryOfKingsPlugin(Star):
         if event.get_platform_name() not in {'aiocqhttp', *OFFICIAL_PLATFORMS}:return '未执行：此插件支持 QQ 官方机器人及 OneBot11/NapCat。'
         try: text=normalize_tool_command(command)
         except ValueError as error:return '未执行：'+str(error)
-        if not event.is_private_chat() and private_only(text):return '未执行：'+PRIVATE_NOTICE
+        if not event.is_private_chat() and private_only(text):return '未执行：'+private_notice(text)
         if not self.dependencies.ready:return '未执行：'+self.dependencies.message
         data=self.event_data(event)
         data.update(msg=text,reply_id=None,source=None,at='',atme=False,atBot=False)

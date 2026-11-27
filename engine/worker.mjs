@@ -106,6 +106,7 @@ function makeEvent(data){
 }
 let entries=[], jobs=[], black, imStore, pushStore;
 const privateFiles=new Set(['campFriend.js','campIm.js','campImDeploy.js','campPrivacy.js']);
+const privateScanHandlers=new Set(['wechatGlobalScanLogin','qqGlobalScanLogin']);
 function matches(e){
   return entries.flatMap(([file,app])=>(app.rule||[]).filter(rule=>{
     if(rule.fnc==='tryQuote'&&(e.isGroup||!e.reply_id||!imStore.getRef(e.reply_id)))return false;
@@ -129,6 +130,10 @@ async function handle(x){
   if(black.isBlockedEvent(e))return {handled:true};
   return events.run(e,async()=>{
     for(const {file,app,rule} of matches(e)){
+      if(e.isGroup&&file==='accountManager.js'&&privateScanHandlers.has(rule.fnc)){
+        await e.reply('营地扫码登录必须私聊，请私聊机器人再发命令。');
+        return {handled:true,messages:e.bridgeOutput};
+      }
       if(e.isGroup&&(privateFiles.has(file)||rule.event==='message.private'||app.event==='message.private')){
         await e.reply('营地好友、消息和隐私功能仅限私聊，请私聊机器人操作。');
         return {handled:true,messages:e.bridgeOutput};

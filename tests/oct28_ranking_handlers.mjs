@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 
@@ -30,7 +31,7 @@ async function rankFixture({ ready = true, roster = { ok: true, campIds: ['10000
   const bindings = [{ campId: '100001', botUserId: 'fixture-user' }]
   const rank = await load('apps/rankList.js', {
     path: { default: path },
-    '../../../lib/puppeteer/puppeteer.js': { default: { screenshot: async (_, data) => { state.images.push(data); return 'fixture-image' } } },
+    '../utils/uiRender.js': { default: { screenshot: async (_, data) => { state.images.push(data); return 'fixture-image' } } },
     '#utils': { getImgType: () => 'png', readYamlFile: () => ({}), Button: { rank: () => 'fixture-button', bind: () => 'fixture-bind' }, getUserAvatar: () => '', shouldQuote: () => false,
       isShareReady: () => ready, querySharedBind: async () => ({campIds: []}), fetchSharedRoster: async () => roster, uploadLocalBindings: async () => ({skipped:true}) },
     '../utils/rankStore.js': { getAllBindings: () => bindings, SNAPSHOT_TTL: 12 * 3600000, readSnapshot: () => ({ updatedAt: 0, entries: {}, signature: '' }),
@@ -66,7 +67,12 @@ for (const options of [{ready:false}, {roster:{ok:false,campIds:[]}}]) {
 async function heroFixture({ rosterOk = true, sharedOk = true, failId = '', hiddenId = '' } = {}) {
   const state = { replies: [], images: [], calls:0 }
   const modules = {
-    '../../../lib/puppeteer/puppeteer.js': { default: { screenshot: async (_, data) => { state.images.push(data); return 'fixture-image' } } },
+    '../utils/uiRender.js': { default: { screenshot: async (_, data) => { state.images.push(data); return 'fixture-image' } } },
+    'node:path': {default:path}, 'node:crypto': {createHash},
+    'node:fs': {default:{lstatSync:()=>{throw new Error('No persisted fixture')}}},
+    '#components': {PluginData:'/fixture-only'},
+    '../utils/safeStore.js': {writeFileAtomic:()=>{throw Error('Unexpected fixture write')}},
+    '../utils/heroPowerColor.js': {heroPowerColor:()=>''},
     '#utils': { getImgType: () => 'png', shouldQuote: () => false, stripAtText: x => x, fetchSharedRoster: async () => ({ ok:rosterOk,campIds:rosterOk?['100001','100002']:[] }), uploadLocalBindings: async () => ({skipped:true}) },
     '../utils/api.js': { default: { getProfile: async id => { state.calls++; if(id===failId) throw new Error('fixture failure');if(id===hiddenId)return{returnCode:-10107};return { data: {targetRoleId:id,roleList:[{roleId:id,roleName:'Fixture '+id}]} } }, getGameHeroList: async () => ({ data: {heroList:[{name:'妲己',heroFightPower:100,heroId:1}]} }) } },
     '../utils/rankStore.js': {dedupeTargets: () => new Map([['100001','fixture-user']])},

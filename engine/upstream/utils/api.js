@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import fetch from 'node-fetch'
-import { Config } from '#components'
+import { Config, PluginData } from '#components'
 import { decrypt as xxteaDecrypt, encrypt as xxteaEncrypt } from './xxtea.js'
 import authStore, { isUsableAuth } from './authStore.js'
 import { notifyAccountRateLimited } from './rateLimitNotice.js'
@@ -16,7 +18,7 @@ import { sendMaster } from './masterMsg.js'
  *
  * | 层 | 类 | 管什么 |
  * |---|---|---|
- * | 频控与队列 | `CampRateLimiter` | 按账号记的 -30107 冷却、按账号分的发车队列 |
+ * | 频控与队列 | `CampRateLimiter` | 按账号的 -30107 / 按端点的 -32002 冷却、按账号分的发车队列 |
  * | 签名与请求头 | `CampRequestSigner` | encodeParam、traceparent、主站 / 表单两套 header |
  * | 响应解析 | `CampResponseReader` | 响应头业务码、campencrypt 解密、JSON 解析 |
  * | 鉴权会话 | `CampAuthSession` | auth.yaml 默认值、候选账号轮转、失效标记、对用户文案 |
@@ -59,8 +61,16 @@ const HOST_GAME_FORM = 'ssl.kohsocialapp.qq.com:10001'
 /** 业务码：成功 */
 const CODE_SUCCESS = 0
 
-/** 营地频控错误码：操作频繁 */
+/** 营地频控错误码：操作频繁（账号级：同一个号怎么等都被拒、换个号立刻通） */
 const CODE_RATE_LIMITED = -30107
+
+/**
+ * 端点级频控错误码：操作太频繁。
+ * 与 -30107 的区别是**换号无效**：2026-11-18 实测同一时刻 4 个账号依次请求
+ * `/play/h5getherolist` 全部返回它，而同一出口 IP 下的 profile / 皮肤墙照常。
+ * 挨个换候选只是多打三次、把风控拖长，识别出来直接暂停这个端点。
+ */
+const CODE_ENDPOINT_RATE_LIMITED = -32002
 
 /**
  * 福利中心任务的 `gameId`：**50001 是营地自己**，不是王者的 20001。
@@ -93,8 +103,10 @@ const BUSINESS_CODE = {
   NONE: 'none',
   /** 0：成功 */
   SUCCESS: 'success',
-  /** -30107：操作频繁 */
+  /** -30107：操作频繁（账号级，换号可绕） */
   RATE_LIMITED: 'rate-limited',
+  /** -32002：操作太频繁（端点级，换号无效） */
+  ENDPOINT_RATE_LIMITED: 'endpoint-rate-limited',
   /** -10107：对方隐藏了主页 */
   PROFILE_HIDDEN: 'profile-hidden',
   /** 其余非 0 业务码 */
@@ -123,6 +135,23 @@ export const MIN_REQUEST_GAP_MS = 1200
  * 主人 2026-09-13 拍板：命中即静默 12 小时，并私信主人（见 utils/rateLimitNotice.js）。
  */
 const RATE_LIMIT_SILENCE_MS = 12 * 60 * 60 * 1000
+
+/**
+ * 命中 -32002 后这个**端点**静默多久：12 小时。
+ *
+ * 和 -30107 同一个脾气，只是限的是端点而不是账号：2026-11-18 16:17 首次命中，
+ * 30 分钟、1 小时、4 小时、10 小时后（次日 02:19）探针仍全是 -32002；
+ * 中间 JiuLi 每 1~3 小时还会因冷却到期再撞一次，续期只会更久。
+ * 既然怎么试都失败，就按 -30107 的定论一次安静够：12 小时内这个端点一个请求都不发。
+ * 也不私信主人：批量任务（#英雄名总排名 / #称号墙）偶尔会撞上，每次都通知只会变成噪音。
+ */
+const ENDPOINT_RATE_LIMIT_SILENCE_MS = 12 * 60 * 60 * 1000
+
+/**
+ * 端点频控状态落盘：只在内存的话一重启就清零，下一条查询会立刻再去撞一次，
+ * 把刚冷静下来的惩罚又续上（2026-11-18 一天重启了 6 次）。只存端点 → 截止时间戳。
+ */
+const ENDPOINT_COOLDOWN_FILE = path.join(PluginData, 'EndpointCooldown.json')
 
 /**
  * 单次营地请求的超时。**只计「发车之后」**，不含排队等待——
@@ -376,6 +405,10 @@ function classifyBusinessCode (code) {
     return BUSINESS_CODE.RATE_LIMITED
   }
 
+  if (numeric === CODE_ENDPOINT_RATE_LIMITED) {
+    return BUSINESS_CODE.ENDPOINT_RATE_LIMITED
+  }
+
   if (numeric === CODE_PROFILE_HIDDEN) {
     return BUSINESS_CODE.PROFILE_HIDDEN
   }
@@ -495,6 +528,15 @@ class CampRateLimiter {
   #cooldownUntilByUser = new Map()
 
   /**
+   * endpoint -> 静默截止时间戳（ms）。
+   *
+   * -32002 是**端点级**的（同一 IP 下所有账号共享配额），只能按端点记；
+   * 按账号记会误伤池子里其实没问题的号。
+   */
+  #endpointCooldownUntil = new Map()
+  #endpointStateLoaded = false
+
+  /**
    * 最近一次真命中 -30107 的时刻（ms），0 = 从没命中过。
    *
    * 只给定时轮询当「命中信号」用（它靠这个判断本轮是不是又撞上了）。
@@ -582,6 +624,49 @@ class CampRateLimiter {
     }
 
     return RATE_LIMIT_SILENCE_MS
+  }
+
+  #loadEndpointCooldown () {
+    if (this.#endpointStateLoaded) return
+    this.#endpointStateLoaded = true
+    try {
+      const raw = JSON.parse(fs.readFileSync(ENDPOINT_COOLDOWN_FILE, 'utf8'))
+      const now = Date.now()
+      for (const [key, until] of Object.entries(raw || {})) {
+        if (Number(until) > now) this.#endpointCooldownUntil.set(key, Number(until))
+      }
+    } catch {
+      // 没有文件 / 内容坏了就当没有冷却
+    }
+  }
+
+  #saveEndpointCooldown () {
+    try {
+      fs.writeFileSync(ENDPOINT_COOLDOWN_FILE, JSON.stringify(Object.fromEntries(this.#endpointCooldownUntil)), 'utf8')
+    } catch (error) {
+      logger.error(`[王者接口] 端点冷却状态写盘失败: ${error.message}`)
+    }
+  }
+
+  /** 这个端点还剩多少毫秒冷却（0 = 可正常请求） */
+  endpointCooldownLeft (endpoint) {
+    this.#loadEndpointCooldown()
+    return Math.max(0, (this.#endpointCooldownUntil.get(endpoint) || 0) - Date.now())
+  }
+
+  /**
+   * 记录一次 -32002 命中：暂停整个端点（换号没用，见 CODE_ENDPOINT_RATE_LIMITED）。
+   * 不通知主人：短时限流会自愈，批量任务撞上属于常态。
+   * @param {string} endpoint 端点路径
+   * @returns {number} 本次静默毫秒数
+   */
+  markEndpointRateLimited (endpoint) {
+    this.#loadEndpointCooldown()
+    this.#endpointCooldownUntil.set(endpoint, Date.now() + ENDPOINT_RATE_LIMIT_SILENCE_MS)
+    this.#saveEndpointCooldown()
+    this.#lastRateLimitAt = Date.now()
+    logger.warn(`[王者接口] 端点 ${endpoint} 命中频控 -32002，静默 ${Math.round(ENDPOINT_RATE_LIMIT_SILENCE_MS / 60000)} 分钟`)
+    return ENDPOINT_RATE_LIMIT_SILENCE_MS
   }
 
   /** 该账号请求成功即视为它自己恢复，清掉它的静默记录（原 `#clearRateLimit`） */
@@ -1224,6 +1309,13 @@ class CampAuthSession {
       return true
     }
 
+    // JSON 解析错误的文案里有 `Unexpected token '}'`——这里的 token 是 JS 语法术语，
+    // 不是登录态。不排除的话，官网总表返回脏数据会被误报成「营地鉴权异常」
+    // （2026-11-18 实测：herolist.json 的 isLimitHero 值缺失，非主人收到让找主人重新登录）
+    if (/unexpected token|is not valid json|json\.parse\(|syntaxerror/i.test(message)) {
+      return false
+    }
+
     return /营地登录态|全局账号|目标账号|token|userKey|encodeRes|登录失效|重新登录|未找到可用的营地登录态|鉴权|安全参数/i.test(message)
   }
 
@@ -1654,6 +1746,14 @@ class CampTransport {
    */
   async #runWithCandidates ({ url, candidates, context = {}, execute, onBusinessCode, errorLogExtra = {} }) {
     const { endpoint, method, targetUserId = '', requesterBotUserId = '' } = context
+
+    // 端点还在 -32002 的静默期里：这个端点现在谁发都失败，直接快速失败，
+    // 一个请求都不打（批量任务会连着查很多号，不能每次白撞一轮）。
+    const endpointCooldown = this.#rateLimiter.endpointCooldownLeft(endpoint)
+    if (endpointCooldown > 0) {
+      throw new RateLimitError(`营地暂时限制了这个接口，插件约 ${describeWait(endpointCooldown)}后允许重试；实际恢复时间以营地为准`)
+    }
+
     let lastError = null
     // 本轮给哪些账号打过失效标记（{ userId, message, definite }），
     // 给循环结束后的「全候选同错 → 判定系统性问题、撤销标记」保险用。
@@ -1729,6 +1829,14 @@ class CampTransport {
         }
 
         if (decision.action === 'rate-limit') {
+          // -32002 是端点级：换号没用，直接暂停这个端点并结束循环，
+          // 别再拿剩下的候选去撞同一面墙（那只会把风控拖长）。
+          if (decision.scope === 'endpoint') {
+            const cooldown = this.#rateLimiter.markEndpointRateLimited(endpoint)
+            lastError = new RateLimitError(`营地暂时限制了这个接口，插件约 ${describeWait(cooldown)}后允许重试；实际恢复时间以营地为准`)
+            break
+          }
+
           // 只冷却触发频控的这个号，然后换下一个候选——池子里还有好号就不该整体停摆
           const cooldown = this.#rateLimiter.markRateLimited(candidate.auth, this.#auth.usableCount())
           lastError = new RateLimitError(`营地接口操作频繁(-30107)，该账号已暂停 ${describeWait(cooldown)}，请稍后再试`)
@@ -1949,7 +2057,11 @@ class CampTransport {
         // 若排在失效判定后面，就会被误判成登录失效，
         // 把这个该进冷却的号错标成 authInvalid。
         if (kind === BUSINESS_CODE.RATE_LIMITED) {
-          return { action: 'rate-limit' }
+          return { action: 'rate-limit', scope: 'account' }
+        }
+
+        if (kind === BUSINESS_CODE.ENDPOINT_RATE_LIMITED) {
+          return { action: 'rate-limit', scope: 'endpoint' }
         }
 
         // 确定性登录失效（-30003 / 精确短语）：标记这个号后换下一个
@@ -2087,7 +2199,11 @@ class CampTransport {
         }
 
         if (kind === BUSINESS_CODE.RATE_LIMITED) {
-          return { action: 'rate-limit' }
+          return { action: 'rate-limit', scope: 'account' }
+        }
+
+        if (kind === BUSINESS_CODE.ENDPOINT_RATE_LIMITED) {
+          return { action: 'rate-limit', scope: 'endpoint' }
         }
 
         // 皮肤墙这类错误响应没有统一的「登录失效」文案，只靠 returnCode 判：
@@ -2104,7 +2220,7 @@ class CampTransport {
 
         return {
           action: 'retry',
-          reason: isDefinite ? '登录态失效' : '皮肤墙请求返回错误码',
+          reason: isDefinite ? '登录态失效' : '请求返回错误码',
           error: isDefinite
             ? new AuthAccountError(`${candidate.label} 登录态失效(returnCode=${returnCode}): ${data.returnMsg || data.message || ''}`.trim())
             : new AuthConfigError(`${candidate.label} 返回错误码 ${returnCode}: ${data.returnMsg || data.message || ''}`.trim()),
@@ -2335,6 +2451,19 @@ class ApiService {
   }
 
   /**
+   * 营地原生英雄页：生涯场次/真实胜负场/当前战力，一次返回英雄总表。
+   * 必须用roleId；targetRoleId会被忽略并返回默认角色。响应heroData在顶层，
+   * 未拥有英雄也会返回（notOwnedFlag=1），调用者须校验frequencyHeroUrl里的角色。
+   */
+  async getCareerHeroList (ID, roleId, requesterBotUserId = '') {
+    if (!/^\d+$/.test(toText(roleId))) throw new Error('营地角色信息不完整，请稍后重试')
+    return this.#makeAuthRequest('/game/itempage/herolist', {
+      roleId: toText(roleId),
+      recommendPrivacy: 0
+    }, toText(ID), requesterBotUserId)
+  }
+
+  /**
    * 获取账号全量英雄列表（营地 App「我的英雄」页，全部竞技模式的生涯累计）。
    * 和皮肤墙同属游戏侧 form 接口。实测返回该账号拥有的全部英雄（一个号 132 条），
    * 单条含 playNum/winRate/heroFightPower/skilledLevel/heroTypes 等，一次请求就够，不用逐英雄拉。
@@ -2355,9 +2484,9 @@ class ApiService {
    * 获取「我的英雄 · 历史赛季」页数据（营地 App 那页右上角可切赛季，含历史最高战力）。
    * 注意路径里的 usaully 是营地自己的拼写（不是 usually），别当笔误改掉。
    * seasonId：0=「历史赛季」（跨赛季峰值，实测一个号 90 个英雄里 32 个有值），
-   * -1=当前赛季（只回本赛季用过的几个英雄），再往前的负数服务端一律返回 0。
+   * -1=当前赛季；其他选项应按响应的season菜单选择，不能猜测负数含义。
    * 单条含 heroFightPower（当前战力）/ maxHeroFightPower（历史最高战力）/ honorTitle（拿历史最高时的荣耀称号）。
-   * 和 getGameHeroList 的差别：那边是「当前」战力且没有称号、没有 winNum 之外的口径差异，
+   * 场次、胜率的统计范围与生涯列表不同，且没有winNum，不能用来替代生涯统计；
    * 这边一次请求就能拿到全部英雄的历史峰值称号，不用逐英雄拉 pagedetails。
    * @param {string|number} roleId 角色 ID（来自 profile.data.targetRoleId，不是营地 ID）
    * @param {string} requesterBotUserId 发起查询的机器人用户 ID
@@ -2936,14 +3065,17 @@ class ApiService {
    *
    * 四个「官网总表」类接口（英雄 / 皮肤 / 装备 / 爆料站）原先各写一份
    * try/catch + 一样的错误消息，这里合并成一处；`label` 同时决定日志前缀
-   * 和错误文案（`[${label}] 接口请求失败` / `${label}失败。错误: ...`）。
+   * 和错误文案（`[${label}] 接口请求失败` / `${label}失败，请稍后再试`）。
+   *
+   * ⚠️ 对用户只给「稍后再试」：这些是外站公开 JSON，失败原因（5xx / 超时 /
+   *    返回脏数据）对群友没有任何可操作性，技术原因由上面那条 logger.error 留档。
    */
   async #fetchExternalTable (url, label, timeoutMs = EXTERNAL_TIMEOUT_MS) {
     try {
       return await this.#fetchExternalJson(url, timeoutMs)
     } catch (error) {
       logger.error(`[${label}] 接口请求失败`, error)
-      throw new Error(`${label}失败。错误: ${error.message || error}`)
+      throw new Error(`${label}失败，请稍后再试`)
     }
   }
 

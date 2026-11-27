@@ -1,6 +1,7 @@
-import puppeteer from '../../../lib/puppeteer/puppeteer.js'
+import puppeteer from '../utils/uiRender.js'
+import { heroPowerColor } from '../utils/heroPowerColor.js'
 import common from '../../../lib/common/common.js'
-import { getImgType, ApiService, readYamlFile, Button, AT_HEAD, AT_TAIL, stripAtText, resolveTargetUserId, resolveUserData, shouldQuote } from '#utils'
+import { getImgType, ApiService, readYamlFile, Button, replyCampIdGuide, AT_HEAD, AT_TAIL, stripAtText, resolveTargetUserId, resolveUserData, shouldQuote } from '#utils'
 import path from 'path'
 import { PluginData, PluginPath } from '#components'
 import moment from 'moment'
@@ -158,7 +159,9 @@ function buildHomepageData (profileData, roleData, headData, roleNameOverride = 
     ? { ...modePeakRace, param1: { ...peakParam, flagPag: parseFlagPag(peakParam.flagPag) } }
     : undefined
 
-  const mod = mods.filter(i => i.stype === 0)
+  const mod = mods.filter(i => i.stype === 0).map(i => ({
+    ...i, powerColor: Number(i.modId) === 601 ? heroPowerColor(i.content) : ''
+  }))
   const combat = mods.find(i => i.stype === 1)
 
   const { rankingStar, starImg } = v5Param
@@ -263,11 +266,12 @@ export class MyKingHomepage extends plugin {
     const userInfo = await this.getUserInfo(userId)
     const ids = userInfo?.ids || []
 
-    if (!ids.length) {
-      await e.reply([
-        segment.image(path.join(PluginPath, 'resources', 'img', '营地ID获取.png')),
-        Button.bind()
-      ], shouldQuote())
+    // 只有「要靠绑定列表」的用法才拦未绑定：空输入取默认号、4 位以内纯数字当序号，
+    // 这两种没绑定列表确实无从查起；用户直接写了营地ID（#王者主页93622596）就该照查，
+    // 原来一律先判 ids.length，把带 ID 的人也弹成教程图
+    const usesSlot = !input || (/^\d+$/.test(input) && Number(input) <= 9999)
+    if (!ids.length && usesSlot) {
+      await replyCampIdGuide(e, undefined, shouldQuote())
       return
     }
 
@@ -296,10 +300,7 @@ export class MyKingHomepage extends plugin {
     const ids = userInfo?.ids || []
 
     if (!ids.length) {
-      await e.reply([
-        segment.image(path.join(PluginPath, 'resources', 'img', '营地ID获取.png')),
-        Button.bind()
-      ], shouldQuote())
+      await replyCampIdGuide(e, undefined, shouldQuote())
       return
     }
 

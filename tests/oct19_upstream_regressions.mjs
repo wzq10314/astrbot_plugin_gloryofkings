@@ -118,7 +118,7 @@ await test('roster60second cache avoids duplicate request',async()=>{
 const mapConcurrent=async(items,fn)=>Promise.all([...items].map(fn));
 async function rankFixture(roster,signature='222222,333333'){
  const calls={upload:0,legacy:0};
- const m=await load('apps/rankList.js',{'path':{default:path},'../../../lib/puppeteer/puppeteer.js':{default:{}},
+ const m=await load('apps/rankList.js',{'path':{default:path},'../utils/uiRender.js':{default:{}},
  '#utils':{getImgType:()=> 'webp',readYamlFile:()=>({}),Button:{bind:()=>''},getUserAvatar:()=>'',shouldQuote:()=>false,isShareReady:()=>true,
  querySharedBind:async()=>{calls.legacy++;return {campIds:['444444']}},fetchSharedRoster:async()=>roster,uploadLocalBindings:async()=>{calls.upload++;return {ok:true}}},
  '../utils/rankStore.js':{getAllBindings:()=>[{campId:'222222',botUserId:'123456'}],readSnapshot:()=>({updatedAt:Date.now(),entries:{'222222':{}},signature}),collectRankData:async()=>({}),buildRankList:()=>[],SNAPSHOT_TTL:43200000},
@@ -139,7 +139,9 @@ await test('older roster service falls back to known-owner lookup',async()=>{
 });
 await test('actual hero ranking adds roster IDs, deduplicates locally and limits20 rows',async()=>{
  const images=[],queried=[];let uploads=0;
- const m=await load('apps/heroPowerRank.js',{'../../../lib/puppeteer/puppeteer.js':{default:{screenshot:async(name,data)=>{images.push(data);return 'image'}}},
+ const m=await load('apps/heroPowerRank.js',{'../utils/uiRender.js':{default:{screenshot:async(name,data)=>{images.push(data);return 'image'}}},
+ '../utils/heroPowerColor.js':{heroPowerColor:()=>''},'#components':{PluginData:'/fixture-only'},
+ 'node:fs':{default:{readFileSync:()=>{throw Error('No persisted fixture')}}},'node:path':{default:path},
  '#utils':{getImgType:()=> 'webp',shouldQuote:()=>false,stripAtText:text=>text,uploadLocalBindings:async()=>{uploads++;return {ok:true}},fetchSharedRoster:async()=>({ok:true,campIds:Array.from({length:25},(_,n)=>String(200000+n))})},
  '../utils/api.js':{default:{getProfile:async(campId)=>{queried.push(campId);return {data:{targetRoleId:'r',roleList:[{roleId:'r',roleName:'Owner'+campId}]}}},getGameHeroList:async(campId)=>({data:{heroList:[{name:'妲己',heroId:109,heroFightPower:Number(campId)}]}})}},
  '../utils/rankStore.js':{dedupeTargets:()=>new Map([['200000','123456']])},'../utils/heroPowerShare.js':{isHeroPowerReady:()=>false,queryHeroPowerRank:async()=>{throw Error('unexpected shared power query')}}});

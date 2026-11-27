@@ -316,5 +316,15 @@
     "type": "bool",
     "default": false,
     "hint": "开启后，自动签到报告私聊未确认送达时，尝试在一个已确认号主在场的共同群 @ 号主发送。报告内容将对群成员可见；关闭时保持私聊，不转发到群。"
+  },
+  "renderBackground": {
+    "description": "王者出图背景（留空用默认；HTTPS 图片或插件资源目录内的栅格图片）",
+    "type": "string",
+    "default": ""
+  },
+  "renderBackgroundBlur": {
+    "description": "王者出图背景模糊程度（0–30）",
+    "type": "int",
+    "default": 12
   }
 }

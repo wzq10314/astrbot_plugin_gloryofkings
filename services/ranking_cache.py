@@ -112,9 +112,10 @@ def adapt_rank_status(source: str) -> str:
 def adapt_hero_rank_status(source: str) -> str:
     source = _once(source, '    if (!roleId) return null', """    if (Number(profile?.returnCode) === -10107) return null
     if (!roleId) return { queryFailed: true }""", 'missing profile failure')
-    source = _once(source, '    const want = normHeroName(heroName)', """    if (Number(heroList?.returnCode) === -10107) return null
-    if (!Array.isArray(heroList?.data?.heroList)) return { queryFailed: true }
-    const want = normHeroName(heroName)""", 'hero list failure')
+    source = _once(source, '    const heroList = await getHeroListCached(campId, botUserId)', """    const cached = await getHeroListCached(campId, botUserId, roleId)
+    if (cached.hidden) return null
+    if (cached.queryFailed) return { queryFailed: true }
+    const heroList = cached.list""", 'hero list failure')
     source = _once(source, """    logger.debug?.(`[英雄战力排名] 查 ${campId} 失败: ${error.message}`)
     return null""", """    logger.debug?.(`[英雄战力排名] 查 ${campId} 失败: ${error.message}`)
     return { queryFailed: true }""", 'profile failure tracking')

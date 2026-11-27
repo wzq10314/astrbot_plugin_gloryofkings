@@ -57,7 +57,10 @@ await test('explicit service keeps business refusal separate from network',async
 });
 const captured=[];
 const rank=await load('apps/heroPowerRank.js',{
- '../../../lib/puppeteer/puppeteer.js':{default:{screenshot:async(name,data)=>{captured.push(data);return 'fixture-image'}}},
+ '../utils/uiRender.js':{default:{screenshot:async(name,data)=>{captured.push(data);return 'fixture-image'}}},
+ '../utils/heroPowerColor.js':{heroPowerColor:()=>''},
+ '#components':{PluginData:'/fixture-only'},
+ 'node:fs':{default:{readFileSync:()=>{throw Error('No persisted fixture')}}},'node:path':{default:path},
  '#utils':{getImgType:()=> 'jpeg',shouldQuote:()=>false,stripAtText:text=>text},
  '../utils/api.js':{default:{getProfile:async()=>({data:{targetRoleId:'role',roleList:[{roleId:'role',roleName:'Synthetic',roleIcon:'https://avatar.invalid/example'}]}}),getGameHeroList:async()=>({data:{heroList:[{name:'妲己',heroId:109,heroFightPower:555}]}})}},
  '../utils/rankStore.js':{dedupeTargets:()=>new Map([['fixture-camp','fixture-user']])},
