@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 runtime = importlib.import_module(ROOT.name + '.services.runtime')
 commands = importlib.import_module(ROOT.name + '.services.tool_commands')
-PIN = '5a317228312f1b0c11e3c925aec66cec29a8c7da'
+PIN = '76523e01bfbe74b0800ace2a01a80c778411f961'
 
 
 class October26Adapters(unittest.TestCase):

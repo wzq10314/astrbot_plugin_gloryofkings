@@ -1,3 +1,4 @@
+import battleEquipment from '../utils/battleEquipmentStore.js'
 /**
  * 王者战绩推送 / 开局提醒。
  *
@@ -51,7 +52,7 @@ import {
   calcStreak,
   pickNewBattles,
   diffOnlineState,
-  summarizeSession,
+  summarizeOfflineSession,
   resolveOnlineSince,
   formatBattleText,
   resolveBatchRankNames,
@@ -71,6 +72,7 @@ import {
   sleep
 } from '../utils/pushStore.js'
 import { fetchBattleDetail, renderBattleDetail } from '../utils/battleDetailImage.js'
+import { loadArchive } from '../utils/battleArchive.js'
 import { fetchRoleNames } from '../utils/roleName.js'
 // 锁 / 游标 / 退避 / 安静期 / 盯梢闸必须跨热重载共享，否则会被热重载架空（见 utils/hotState.js）
 import { hotBox } from '../utils/hotState.js'
@@ -867,7 +869,7 @@ export class GameRecordPush extends plugin {
     // 播报只在真的开了上下线提醒时做：只开了战绩推送的号不播上下线，
     // 拉 profile 只是为了填快照，不能顺手把他的上下线播出来（那是另一件事，得用户自己开）
     if (onlineOn) {
-      await this.checkOnline(qq, sub, data, state)
+      await this.checkOnline(qq, sub, data, state, campId)
       // 开播提示和上下线播报同源：都用本轮这一份 data，**不额外查询**
       //（2026-09-20 从独立的 15 秒轮询挪回来，见 checkHint 的注释）
       // ⚠️ heroMap 一路传下去：合并文案要带英雄名与场次胜率（见 formatGamingHintText）
@@ -1008,7 +1010,7 @@ export class GameRecordPush extends plugin {
    * @param {object|null} state 本轮的在线状态。由 checkOne 查好传进来——它要先拿 gameOnline
    *   才能决定战绩列表拉不拉，这里再查一次就是同一轮打两次 profile
    */
-  async checkOnline (qq, sub, data, state) {
+  async checkOnline (qq, sub, data, state, campId = sub.campId) {
     if (!state) return
 
     const kind = diffOnlineState(state.gameOnline, sub.lastOnlineState)
@@ -1041,12 +1043,12 @@ export class GameRecordPush extends plugin {
     } else {
       // 本次在线时长用自己记的上线时刻算：营地的 offlineTime 刚下线时不会立刻更新，
       // 拿它相减会得负数（实测 1557825900：gameOnline 已是 0，offlineTime 仍早于 onlineTime）
-      const since = Number(sub.onlineSince) || 0
+      const since = String(campId || '') === String(sub.campId || '') ? Number(sub.onlineSince) || 0 : 0
       text = formatOnlineText('offline', {
         name,
         durationSec: since > 0 ? nowSec - since : 0,
-        // 收工总结复用本轮已经拉到的战绩列表，没拉到（只开了上下线提醒且列表请求失败）就不带
-        session: since > 0 && data ? summarizeSession(data.list, since) : null
+        // 合并同一营地号的持久归档；取数失败不代表本次没有战绩，不额外请求接口。
+        session: since > 0 ? summarizeOfflineSession(data?.list, since, loadArchive(campId)) : null
       })
     }
 
@@ -1471,6 +1473,8 @@ export class GameRecordPush extends plugin {
         logger.debug(`[王者推送] ${qq} 取不到 ${battle.gameSeq} 的战绩详情，回退纯文字`)
         return null
       }
+
+      await battleEquipment.rememberDetail(campId, battle, qq, detail)
 
       // 详情里带玩家名，顺手缓存给「不 @ 的那几条」文案用（战绩列表和 gaming 里都没有）
       const roleName = detail.head?.roleName

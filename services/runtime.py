@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import yaml
+from .dec10_compat import adapt_exchange_command, adapt_exchange_verification
 from .pm2_compat import adapt_pm2
 from .ranking_cache import adapt_rank_cache, adapt_rank_status, adapt_hero_rank_status
 from .nov27_compat import (adapt_camp_id_guide, adapt_render_background, adapt_hero_list_cache,
@@ -220,6 +221,8 @@ def prepare_runtime(engine: Path, destination: Path, settings: dict, host_blackl
         file.write_text(text.replace(anchor, 'return e.reply(imSendFailure(res), shouldQuote())'), encoding='utf-8')
     for relative, adapter in (
         ('utils/campIdGuide.js', adapt_camp_id_guide),
+        ('apps/campCoin.js', lambda s: adapt_exchange_command(s, engine / 'exchange-confirm.mjs')),
+        ('utils/campExchange.js', adapt_exchange_verification),
         ('components/RenderTheme.js', adapt_render_background),
         ('utils/api.js', adapt_endpoint_cache),
         ('utils/safeStore.js', adapt_private_cache_writes),

@@ -53,7 +53,7 @@ globalThis.plugin=class {
 };
 const media=(type,file)=>({type,data:{file:Buffer.isBuffer(file)?'base64://'+file.toString('base64'):file}});
 globalThis.segment={image:file=>media('image',file),video:file=>media('video',file),record:file=>media('record',file),
-  text:text=>({type:'text',data:{text}}),at:qq=>({type:'at',data:{qq}}),
+  reply:id=>({type:'reply',data:{id:String(id)}}),text:text=>({type:'text',data:{text}}),at:qq=>({type:'at',data:{qq}}),
   button:(...rows)=>initial.official?{type:'button',rows}:null};
 const api=(action,params={})=>call('onebot',{action,params});
 const idKey=value=>initial.official?String(value):Number(value);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { withCampResponseStatus } from './campResponse.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import fetch from 'node-fetch'
@@ -1124,7 +1125,7 @@ class CampResponseReader {
     }
 
     try {
-      const parsed = parseJson(payloadText)
+      const parsed = withCampResponseStatus(parseJson(payloadText), returnCode, returnMsg)
       logger.debug('[王者接口] 响应解析结果', {
         endpoint: context.endpoint || '',
         method: context.method || '',
@@ -2050,6 +2051,7 @@ class CampTransport {
         logLabel: '[王者接口] 请求参数调试'
       }),
       onBusinessCode: (data, candidate) => {
+        if (data?.data?.invisible === true) return { action: 'return', value: data }
         const businessCode = Number(data?.returnCode)
         const kind = classifyBusinessCode(businessCode)
 
@@ -2190,6 +2192,7 @@ class CampTransport {
         logLabel: '[王者接口] 游戏侧表单请求调试'
       }),
       onBusinessCode: (data, candidate) => {
+        if (data?.data?.invisible === true) return { action: 'return', value: data }
         const returnCode = Number(data?.returnCode)
         const kind = classifyBusinessCode(returnCode)
 

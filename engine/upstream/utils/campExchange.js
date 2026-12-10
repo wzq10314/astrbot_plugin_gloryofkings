@@ -12,7 +12,7 @@
  * ## 字段真相（实测原文）
  *
  *   · `currency`    —— 价格（营地币）
- *   · `exchangePos` —— 兑换接口要的位置号，**不是数组下标**（1..19，可跳号）
+ *   · `exchangePos` —— 清单原字段，只用于展示排序；兑换请求用原始 giftList 的 0 基下标
  *   · `itemLeft`    —— **活动总剩余**。`-1` = 不限量，`0` = 抢光 ⚠️
  *   · `userLeft`    —— **我还能兑几份**。这才是「我能不能兑」的判据 ⚠️⚠️
  *   · `userLimit`   —— 每人上限（`userLeft` 会随兑换减少）
@@ -22,8 +22,10 @@
  * 后者是「我的额度用完没有」。只看 `itemLeft` 会把「我兑满了」误报成可兑；
  * 只看 `userLeft` 会把「抢光了」误报成可兑。
  *
- * 零 import，为了能脱开云崽运行时直接单测。
+ * 只依赖纯解析函数，可以脱开云崽 / Karin 运行时直接单测。
  */
+
+import { readBusinessCode } from './campResponse.js'
 
 /** 能直接用指令兑的 gameId（只有王者自己的商品发到角色身上） */
 export const GAME_ID_SMOBA = '20001'
@@ -35,7 +37,7 @@ const UNLIMITED = -1
  * 一条兑换商品 → 展示/决策用的统一形状。
  *
  * @param {object} raw `giftList[]` 里的一条
- * @param {number} index 列表序号（从 0 开始），给用户看的编号按它排
+ * @param {number} index 原始 giftList 中的 0 基下标；排序/分组前捕获，兑换请求必须用它
  * @param {string[]} ownedIds 已拥有的 `sPackageId` 集合（可选）
  */
 export function normalizeGift (raw, index = 0, ownedIds = []) {
@@ -43,10 +45,7 @@ export function normalizeGift (raw, index = 0, ownedIds = []) {
   if (!pos) return null
 
   const left = toInt(raw?.itemLeft, UNLIMITED)
-  const userLeftRaw = raw?.userLeft
-  const userLeft = userLeftRaw === undefined || userLeftRaw === null
-    ? null                       // 接口没给就是「不知道」，**不是 0**
-    : toInt(userLeftRaw, 0)
+  const userLeft = readBusinessCode(raw?.userLeft)
   const limit = toInt(raw?.userLimit, 0)
   const price = toInt(raw?.currency, 0)
 
@@ -56,6 +55,7 @@ export function normalizeGift (raw, index = 0, ownedIds = []) {
   return {
     no: index + 1,
     pos,
+    requestPos: index,
     gameId: String(raw?.gameId ?? '').trim(),
     name: String(raw?.sPackageName ?? '').trim() || '未命名商品',
     desc: String(raw?.sPackageDesc ?? '').trim(),
@@ -94,25 +94,21 @@ export function parseExchange (data, { ownedIds = [] } = {}) {
   const info = data?.exchangeInfo || {}
   const raw = Array.isArray(info.giftList) ? info.giftList : []
 
-  // ⚠️ 排序按 `priority`（服务端给的展示权重，越小越前），其次 `exchangePos` ——
-  //    App 里的顺序就是这个，别按 pos 数字排（实测 pos 是 1,2,3…19 但活动可能跳号）
-  const sorted = [...raw].sort((a, b) => {
-    const pa = toInt(a?.priority, 9999)
-    const pb = toInt(b?.priority, 9999)
+  // 官方 currency-redeem 页先 map((item, index) => ({ ...item, exchangePos: String(index) }))。
+  // 请求位置是原始 giftList 的 0 基下标；清单 exchangePos 既不是它，也不能简单减一。
+  // 必须在排序、分组、过滤之前捕获位置，再单独生成给用户看的编号。
+  const sorted = raw.map((item, requestPos) => ({ item, requestPos })).sort((a, b) => {
+    const pa = toInt(a.item?.priority, 9999)
+    const pb = toInt(b.item?.priority, 9999)
     if (pa !== pb) return pa - pb
-    return toInt(a?.exchangePos, 0) - toInt(b?.exchangePos, 0)
+    return toInt(a.item?.exchangePos, 0) - toInt(b.item?.exchangePos, 0)
   })
-
   const gifts = sorted
-    .map(item => normalizeGift(item, 0, ownedIds))
+    .map(({ item, requestPos }) => normalizeGift(item, requestPos, ownedIds))
     .filter(Boolean)
-    // ⚠️ `no`（给用户看的编号）**不在这里定** —— 见 `numberGifts` 的注释：
-    //    分组会重排，编号必须在**最终展示顺序**上分配。
+  // no 只在最终分组后由 numberGifts 分配，不能作为兑换请求位置。
 
-  const rawCoin = data?.userCurrencyCnt
-  const coin = rawCoin === null || rawCoin === undefined || rawCoin === ''
-    ? null
-    : toInt(rawCoin, 0)
+  const coin = readBusinessCode(data?.userCurrencyCnt)
 
   return {
     gifts,
@@ -187,13 +183,13 @@ export function canExchange (gift, coin) {
 /**
  * 造兑换请求体。
  *
- * ⚠️⚠️ 形态是实测逼出来的（2026-10-11），少一个字段就得到一句骗人的文案：
+ * ⚠️ 请求字段与官方 currency-redeem 页核对（2026-12-03）；历史错误码只能说明请求到达了某个校验分支：
  *
  * | body | 返回 |
  * |---|---|
  * | 不带 `gameId` | `-105223 系统繁忙` ← 其实是缺参数 |
  * | 商品 50001 配 `gameId:'20001'` | `-10520011 系统繁忙` ← 其实是商品与游戏不匹配 |
- * | **王者商品 + 王者角色 + `gameId:'20001'`** | `-10530338 营地币不足` ← **参数全对** |
+ * | **王者商品 + 王者角色 + `gameId:'20001'`** | `-10530338 营地币不足` ← 不能证明选中的是目标商品 |
  *
  * `gameId` 与 `mGameid` 要**同时**给、都等于**商品的 gameId**；角色那几项来自
  * `/game/rolelist`（⚠️ 用 `roleId` 这个营地侧的，不是 `gameRoleId`）。
@@ -203,9 +199,13 @@ export function canExchange (gift, coin) {
  * @param {string|number} [num] 兑换份数（默认 1；补签卡那种限 3 的可以多份）
  */
 export function exchangeBody (gift, role, num = 1) {
+  if (!Number.isSafeInteger(gift?.requestPos) || gift.requestPos < 0) {
+    throw new Error('兑换商品位置无效，请重新发送 #营地兑换 获取清单')
+  }
+
   return {
     giftType: 'exchange',
-    exchangePos: String(gift.pos),
+    exchangePos: String(gift.requestPos),
     gameId: String(gift.gameId),
     mGameid: String(gift.gameId),
     // platid 固定 1（安卓）—— 营地只拿它区分客户端平台，跟奖励发放无关
@@ -235,6 +235,40 @@ export function describeGift (gift) {
 /** 把业务码前缀（`-10530338:`）去掉，只留人话 */
 export function cleanExchangeMsg (msg) {
   return String(msg ?? '').replace(/^-?\d+:/, '').trim()
+}
+
+/**
+ * 花币请求缺少业务码时，只做一次只读核对，绝不重发兑换。
+ * 同一期、同一礼包的个人额度少一份且余额恰好少对应价格，才确认成功。
+ */
+export async function resolveExchangeResult (response, { before, gift, query } = {}) {
+  const code = readBusinessCode(response?.returnCode)
+  if (code !== null) {
+    return code === 0
+      ? { status: 'success', code, verified: false }
+      : { status: 'failed', code, message: cleanExchangeMsg(response?.returnMsg) || `营地暂时无法兑换（错误码 ${code}），请稍后再试` }
+  }
+
+  const unknown = { status: 'unknown', code: null, message: '兑换结果暂时无法确认，请先在营地 App 核对余额、背包或游戏内邮件，暂时不要重复确认。' }
+  if (!query || !before || !gift) return unknown
+  try {
+    const result = await query()
+    const queryCode = readBusinessCode(result?.returnCode)
+    if (queryCode !== null && queryCode !== 0) return unknown
+    const after = parseExchange(result?.data ?? result)
+    const current = after.gifts.find(item => item.pos === gift.pos && item.gameId === gift.gameId && item.pkgId === gift.pkgId)
+    const sameGift = before.activityId && before.activityId === after.activityId && gift.pkgId && current
+    const validBalance = Number.isSafeInteger(before.coin) && Number.isSafeInteger(after.coin) && after.coin >= 0
+    const validPrice = Number.isSafeInteger(gift.price) && gift.price > 0
+    const validQuota = Number.isSafeInteger(gift.userLeft) && gift.userLeft > 0 && Number.isSafeInteger(current?.userLeft) && current.userLeft >= 0
+    if (sameGift && validBalance && validPrice && validQuota &&
+        before.coin - after.coin === gift.price && gift.userLeft - current.userLeft === 1) {
+      return { status: 'success', code: null, verified: true }
+    }
+    return unknown
+  } catch (verificationError) {
+    return { ...unknown, verificationError }
+  }
 }
 
 /**

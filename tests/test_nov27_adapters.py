@@ -26,7 +26,12 @@ class November27Contracts(unittest.TestCase):
 
     def test_no_bundled_signed_card_or_packet_sender(self):
         manifest = json.loads((ROOT/'UPSTREAM.json').read_text('utf-8'))
-        self.assertEqual(len(manifest['adapter_exclusions']), 3)
+        required = {
+            'resources/miniapp/camp.json', 'utils/campMiniappDiag.js', 'utils/campMiniappSender.js',
+            'utils/battleVisibility.js', 'test/battleDelay.test.mjs',
+            'utils/qqLoginHttp.js', 'test/qqLoginHttp.test.mjs',
+        }
+        self.assertTrue(required.issubset(manifest['adapter_exclusions']))
         for rel in manifest['adapter_exclusions']:
             self.assertNotIn(rel, manifest['files'])
             self.assertFalse((ROOT/'engine/upstream'/rel).exists())

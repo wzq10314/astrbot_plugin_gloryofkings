@@ -18,5 +18,5 @@ assert.equal(canExchange(normalizeGift({...raw(19,3,1),userLeft:0}),150).ok,fals
 assert.equal(canExchange(normalizeGift(raw(19,3,1)),20).ok,false);
 assert.equal(canExchange(normalizeGift({...raw(19,3,1),gameId:'50001'}),150).ok,false);
 const body=exchangeBody(normalizeGift(raw(19,3,1)),{openId:'fixture',areaId:'fixture',serverId:'fixture',roleId:'fixture'});
-assert.equal(body.exchangePos,'19');assert.equal(body.gameId,'20001');assert.equal(body.giftType,'exchange');
+assert.equal(body.exchangePos,'0');assert.equal(body.gameId,'20001');assert.equal(body.giftType,'exchange');
 console.log('Camp exchange parsing: numbering, original positions, quota, stock, balance and request shape passed; no request sent');

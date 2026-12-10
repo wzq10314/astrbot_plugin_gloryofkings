@@ -13,7 +13,7 @@
  *       `exchangeList`（只有 6 件，是**残缺子集**，早先被它误导过）。
  *
  * ✅ **兑换**：`/operation/lotterygetgift`，王者的商品（gameId `20001`）实测可兑
- *    （用余额不足当安全阀验到 `-10530338 营地币不足` = 参数全对）。见 utils/campExchange.js。
+ *    （请求位置按官方页面使用原始 giftList 的 0 基下标）。见 utils/campExchange.js。
  *
  * ❌ **曾经有过的 `#营地商城` 已删**（2026-10-11 主人要求）：
  *    那是 `/mall/tabgoodslist` 拉出来的 1000 件商城商品，**只逛不能买** ——
@@ -28,7 +28,7 @@ import { shouldQuote, getImgType, AT_HEAD, AT_TAIL } from '#utils'
 import authStore from '../utils/authStore.js'
 import apiService from '../utils/api.js'
 import { parseCoinBalance, balanceLineOf } from '../utils/campMall.js'
-import { parseExchange, canExchange, exchangeBody, cleanExchangeMsg, groupByCycle, numberGifts, toCard, describeGift } from '../utils/campExchange.js'
+import { parseExchange, canExchange, exchangeBody, resolveExchangeResult, groupByCycle, numberGifts, toCard, describeGift } from '../utils/campExchange.js'
 
 export class CampCoin extends plugin {
   constructor () {
@@ -243,22 +243,27 @@ export class CampCoin extends plugin {
     }
 
     let res
+    let requestError
     try {
       res = await apiService.exchangeCampGift(campId, exchangeBody(gift, role))
     } catch (error) {
-      logger.warn(`[营地兑换] ${campId} 兑换异常: ${error?.message || error}`)
-      await e.reply(`兑换失败 —— ${apiService.formatUserFacingError(error)}`, shouldQuote())
+      requestError = error
+      logger.warn(`[营地兑换] ${campId} 兑换请求异常，核对结果: ${error?.message || error}`)
+    }
+    const result = await resolveExchangeResult(res, {
+      before: view,
+      gift,
+      query: () => apiService.getCampExchange(campId)
+    })
+    if (result.status !== 'success') {
+      logger.warn(`[营地兑换] ${campId} 兑换 ${gift.name} ${result.status}: code=${result.code ?? '缺失'} fields=${Object.keys(res || {}).join(',')} ${res?.returnMsg || ''}`)
+      if (result.verificationError) logger.warn(`[营地兑换] ${campId} 核对结果失败: ${result.verificationError.message}`)
+      const detail = result.status === 'unknown' && requestError ? `${apiService.formatUserFacingError(requestError)}\n` : ''
+      await e.reply(result.status === 'failed' ? `没换成：${result.message}` : `${detail}${result.message}`, shouldQuote())
       return
     }
 
-    if (Number(res?.returnCode) !== 0) {
-      const msg = cleanExchangeMsg(res?.returnMsg) || `错误码 ${res?.returnCode}`
-      logger.warn(`[营地兑换] ${campId} 兑换 ${gift.name} 失败: ${res?.returnCode} ${res?.returnMsg || ''}`)
-      await e.reply(`没换成：${msg}`, shouldQuote())
-      return
-    }
-
-    logger.info(`[营地兑换] ${campId} 兑换成功：${gift.name}（${gift.price} 币）`)
+    logger.info(`[营地兑换] ${campId} 兑换成功${result.verified ? "（余额与额度已核对）" : ""}：${gift.name}（${gift.price} 币）`)
     await e.reply(
       `换好了：${gift.name}\n` +
       `花了 ${gift.price} 营地币，奖励发到「${role.roleName}」，去游戏内邮件查收`,
