@@ -440,8 +440,9 @@ export function summarizeReport (battles = [], { fromSec = 0, toSec = 0, heroMap
       jobNumTo: session.jobNumTo
     },
     // 键名必须是 scoreFrom/scoreTo：formatScoreDelta 读的是这两个名字，
-    // 之前写成 { from, to } 它取到 undefined，巅峰分那行从来没出现过
-    score: { scoreFrom: session.scoreFrom, scoreTo: session.scoreTo }
+    // 之前写成 { from, to } 它取到 undefined，巅峰分那行从来没出现过；
+    // peakPlayed 一并带过去，打过巅峰但净变化为 0 时也能显示“分数没变”
+    score: { scoreFrom: session.scoreFrom, scoreTo: session.scoreTo, peakPlayed: session.peakPlayed }
   }
 }
 

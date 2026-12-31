@@ -29,7 +29,7 @@ class October20SourceManifest(unittest.TestCase):
         self.assertEqual(json.loads(encoded.decode('utf-8')), self.manifest)
 
     def test_public_roster_patch_hash_is_pinned(self):
-        self.assertEqual(self.manifest['commit'], '76523e01bfbe74b0800ace2a01a80c778411f961')
+        self.assertEqual(self.manifest['commit'], '7c7dff278ea84a41ecc78f926fb7816f1edd314b')
         self.assertEqual(self.manifest.get('patches', []), [])
         adopted = self.manifest.get('adopted_patches', [])
         self.assertTrue(any(p.get('name') == 'shared-roster-public-token' for p in adopted))

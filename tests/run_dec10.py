@@ -21,4 +21,5 @@ with tempfile.TemporaryDirectory(prefix='gok-dec10-') as tmp:
     assert src.count(old)==1
     rank=actual/'test/astrbot-dec10-rank.test.mjs'
     rank.write_text(src.replace(old,"assert.equal(r.text, '段位 至尊星耀I → 最强王者（1星）'); assert.equal(r.tone, 'up')"),'utf8')
-    run('--experimental-loader',(ROOT/'tests/dec10_push_loader.mjs').as_uri(),'--test',actual/'test/offlineSession.test.mjs',rank)
+    run('--experimental-loader',(ROOT/'tests/dec10_push_loader.mjs').as_uri(),'--test',actual/'test/offlineSession.test.mjs',rank,
+        actual/'test/pendingBattle.test.mjs',actual/'test/multiGroupNickname.test.mjs')

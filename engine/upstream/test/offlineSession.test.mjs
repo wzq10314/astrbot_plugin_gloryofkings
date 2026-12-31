@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { summarizeOfflineSession, formatOnlineText } from '../utils/pushStore.js'
+import { pushStore } from './helpers/pushStore.mjs'
+const { summarizeOfflineSession, formatOnlineText } = pushStore
 
 // 反馈当晚五局的时间、胜负和分数；不带账号、昵称或凭据。
 const since = 1796297880
@@ -55,7 +56,7 @@ test('缺失或错误格式的列表不能当作成功返回空列表', () => {
 test('成功返回空列表且没有本次归档时仍可说明没有战绩', () => {
   const summary = summarizeOfflineSession([], since, archive.slice(-1))
   assert.equal(summary.count, 0)
-  assert.match(render(summary), /本次没有排位\/巅峰战绩/)
+  assert.match(render(summary), /本次在线期间暂无排位\/巅峰战绩/)
 })
 test('成功返回空列表也不能抹掉本次已经归档的对局', () => {
   assert.equal(summarizeOfflineSession([], since, archive).count, 5)
@@ -86,6 +87,27 @@ test('归档缺失或格式错误时仍可使用本轮列表', () => {
 test('缺少场次编号时按时间和英雄去重，不合并不同场次', () => {
   const list = archive.slice(0, 2).map(({ gameSeq, ...item }) => item)
   assert.equal(summarizeOfflineSession(list, since, list).count, 2)
+})
+test('两局巅峰一胜一负回到原点，下线总结仍显示巅峰分没变', () => {
+  const start = 1797844700
+  const list = [
+    { gameSeq: '1797845990', dtEventTime: 1797847343, gameresult: 2, mapName: '巅峰赛', roleJobName: '荣耀王者', roleJob: 16, stars: 71, oldMasterMatchScore: 1794, newMasterMatchScore: 1781 },
+    { gameSeq: '1797844804', dtEventTime: 1797845948, gameresult: 1, mapName: '巅峰赛', roleJobName: '荣耀王者', roleJob: 16, stars: 71, oldMasterMatchScore: 1781, newMasterMatchScore: 1794 }
+  ]
+  const summary = summarizeOfflineSession(undefined, start, list)
+  assert.deepEqual([summary.count, summary.win, summary.lose, summary.scoreFrom, summary.scoreTo, summary.peakPlayed], [2, 1, 1, 1781, 1781, 2])
+  const text = render(summary)
+  assert.match(text, /荣耀王者 71星（星数没变）/)
+  assert.match(text, /⭐ 巅峰分 1781（分数没变）/)
+})
+test('只打排位时巅峰分未变不误报巅峰赛', () => {
+  const start = 1797844700
+  const list = [
+    { gameSeq: '1797845990', dtEventTime: 1797847343, gameresult: 1, mapName: '排位赛 五排', roleJobName: '荣耀王者', roleJob: 16, stars: 71, oldMasterMatchScore: 1781, newMasterMatchScore: 1781 }
+  ]
+  const summary = summarizeOfflineSession(undefined, start, list)
+  assert.equal(summary.peakPlayed, 0)
+  assert.doesNotMatch(render(summary), /巅峰分/)
 })
 test('上线提醒内容保持正常', () => {
   const text = formatOnlineText('online', { name: '测试玩家', gameOnline: 2 })

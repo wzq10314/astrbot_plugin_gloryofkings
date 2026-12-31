@@ -4,7 +4,7 @@
 
 GloryOfKings-Plugin 的 AstrBot 适配版 · [更新日志](CHANGELOG.md)
 
-![Version](https://img.shields.io/badge/version-1.0.29-blue)
+![Version](https://img.shields.io/badge/version-1.0.30-blue)
 ![AstrBot](https://img.shields.io/badge/AstrBot-4.28.1%2B-purple)
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![OneBot](https://img.shields.io/badge/OneBot11-NapCat-green)
@@ -18,7 +18,7 @@ GloryOfKings-Plugin 的 AstrBot 适配版 · [更新日志](CHANGELOG.md)
 
 这是基于 [longhengmu/GloryOfKings-Plugin](https://gitee.com/longhengmu/GloryOfKings-Plugin) 的业务核心适配项目，通过常驻 Node 核心对接 AstrBot 的消息、权限、数据目录及后台任务，并提供 `glory_of_kings` LLM 工具和 Python 依赖管理命令。当前打包的命令见 `routes.json`，各平台的可用范围见下文。
 
-代码基于上游 [76523e01](https://gitee.com/longhengmu/GloryOfKings-Plugin/commit/76523e01bfbe74b0800ace2a01a80c778411f961)，本文参考了上游 [91bb1094](https://gitee.com/longhengmu/GloryOfKings-Plugin/commit/91bb109483b5ad4653e02c32174e22534f3b9df0) 的使用说明。安装、权限和命令以本适配版为准。
+代码基于上游 [7c7dff27](https://gitee.com/longhengmu/GloryOfKings-Plugin/commit/7c7dff278ea84a41ecc78f926fb7816f1edd314b)，本文参考了上游 [91bb1094](https://gitee.com/longhengmu/GloryOfKings-Plugin/commit/91bb109483b5ad4653e02c32174e22534f3b9df0) 的使用说明。安装、权限和命令以本适配版为准。
 
 > 观战直播、营地消息及共享库的客户端已接入。它们所需的服务端由上游作者单独分发，不包含在公开仓库中，需自行取得服务地址和接入令牌。本包没有伪造接口或附送私人密钥。营地游戏数据查询需要有效登录态，并受接口权限、隐私设置及频控影响；官网公告查询无需营地登录。
 
@@ -87,7 +87,10 @@ GloryOfKings-Plugin 的 AstrBot 适配版 · [更新日志](CHANGELOG.md)
 
 ## 设置与注意事项
 
-- **隐私与登录**：私聊发送 `#隐私帮助` 查看设置。查询结果标为隐藏时即停止，不切换身份重查。登录失效后重新扫码，已移除自动续期。
+- **战绩补推**：开启战绩推送后，若下线时对局尚未结算，插件会继续查询，最长至开局后 24 小时。延迟超过 10 分钟的战绩会标出实际结束时间。巅峰赛净变化为零时显示“分数没变”，只打排位不显示巅峰分。
+- **多群推送**：各群分别读取本群名片，群 A 的名片不会套用到群 B。
+
+- **隐私与登录**：私聊发送 `#隐私帮助` 查看设置。查询结果标为隐藏时即停止，不切换身份重查。本适配版保留原有扫码登录和失效提醒，不包含上游新增的移动端自动续期。
 - **共享排名**：全库排名可使用已配置的普通共享令牌；全量上报需独立开启。共享服务不可用或结果不完整时请留意榜单提示。
 - **开黑组队**：管理员配置服务并启用 `teamUpEnabled` 后才能使用。跨群广播默认关闭，开启后也只发往白名单群。
 - **营地兑换**：先发 `#营地兑换` 查看清单，再发 `#营地兑换 3` 预览第 3 项。核对账号、商品和价格后，确需兑换才在同一会话发送 `#营地兑换 3 确认`。遇到超时先核对结果，不自动补发。
